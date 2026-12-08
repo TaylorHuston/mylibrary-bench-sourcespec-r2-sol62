@@ -46,6 +46,19 @@ percentage. Finished entries store a calendar date (the server's local date by
 default), and Did Not Finish requires a stopping point and reason. Removing a
 shelf entry leaves the shared catalog and other accounts' shelves unchanged.
 
+My Library shows your reading details and personal rating. Its status filter,
+title or author search, and sort can be bookmarked. Recently updated reflects
+shelf saves, not catalog or rating edits; older entries with no recorded update
+time sort after entries with a recorded update time.
+
+### Annual Reading Goal
+
+Select a calendar year on My Library and save a positive whole-number target.
+The app opens to the server's current calendar year by default. Only your
+currently Finished shelf entries with a completion date in that year count,
+regardless of which books the library filters show. Reopening or removing a
+finished entry takes it out of the count.
+
 ## Community ratings and reviews
 
 Either signed-in role can rate a book from 0.25 to 5.00 in quarter-star steps,

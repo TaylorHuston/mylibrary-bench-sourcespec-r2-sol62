@@ -14,6 +14,7 @@ model Account {
   role         String
   shelf        ShelfEntry[]
   contributions Contribution[]
+  readingGoals  ReadingGoal[]
 }
 
 model Book {
@@ -36,11 +37,21 @@ model ShelfEntry {
   unit           String?
   completionDate String?
   dnfReason      String?
+  updatedAt      DateTime?
   account        Account @relation(fields: [accountId], references: [id])
   book           Book    @relation(fields: [isbn13], references: [isbn13], onDelete: Restrict)
 
   @@id([accountId, isbn13])
   @@index([isbn13])
+}
+
+model ReadingGoal {
+  accountId Int
+  year      Int
+  target    BigInt
+  account   Account @relation(fields: [accountId], references: [id])
+
+  @@id([accountId, year])
 }
 
 model Contribution {

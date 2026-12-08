@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { errorMessage, json, request, useResource } from "./api.js";
+import { AnnualReadingGoal } from "./reading-goal.js";
 
 const statusLabels = {
   "want-to-read": "Want to read",
@@ -21,17 +22,93 @@ type Entry = {
 const shelfApi = "/api/shelf";
 const shelfEntryApi = (isbn13: string) => `${shelfApi}/${encodeURIComponent(isbn13)}`;
 
+type LibraryEntry = Entry & {
+  title: string;
+  authors: string[];
+  rating: number | null;
+  updatedAt: string | null;
+};
+
+const librarySorts = {
+  title: "Title (A–Z)",
+  updated: "Recently updated",
+  rating: "Personal rating (highest first)",
+} as const;
+
+function libraryRows(entries: LibraryEntry[], status: string, query: string, sort: keyof typeof librarySorts) {
+  const search = query.trim().toLowerCase();
+  return entries.filter((entry) =>
+    (!status || entry.status === status) &&
+    (!search || [entry.title, ...entry.authors].some((value) => value.toLowerCase().includes(search))))
+    .sort((a, b) => {
+      const primary = sort === "updated" ? (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "")
+        : sort === "rating" ? (b.rating ?? -1) - (a.rating ?? -1) : 0;
+      return primary || a.title.localeCompare(b.title) || a.isbn13.localeCompare(b.isbn13);
+    });
+}
+
+function LibraryRow({ entry }: { entry: LibraryEntry }) {
+  const position = positionText(entry);
+  return <li>
+    <a href={`/books/${encodeURIComponent(entry.isbn13)}`}>{entry.title}</a> — <span>{statusLabels[entry.status]}</span>
+    <ul className="library-entry-details" aria-label="Reading details">
+      <li>By {entry.authors.join(", ")}</li>
+      {entry.status === "reading" && position !== null && <li>Saved position: {position}</li>}
+      {entry.status === "finished" && entry.completionDate && <li>
+        Completion date: <time dateTime={entry.completionDate}>{entry.completionDate}</time>
+      </li>}
+      {entry.status === "dnf" && <>
+        <li>Stopped at: {position}</li>
+        <li>Reason: {entry.dnfReason}</li>
+      </>}
+      <li>Personal rating: {entry.rating === null ? "Unrated" : `${entry.rating.toFixed(2)} out of 5`}</li>
+    </ul>
+  </li>;
+}
+
 export function MyLibrary() {
-  const result = useResource<Array<Pick<Entry, "isbn13" | "status"> & { title: string }>>(shelfApi);
+  const params = new URLSearchParams(window.location.search);
+  const requestedStatus = params.get("status");
+  const status = requestedStatus && Object.hasOwn(statusLabels, requestedStatus) ? requestedStatus : "";
+  const query = params.get("q") ?? "";
+  const requestedSort = params.get("sort");
+  const sort = requestedSort && Object.hasOwn(librarySorts, requestedSort)
+    ? requestedSort as keyof typeof librarySorts : "title";
+  const yearParam = params.get("year");
+  const year = yearParam && /^\d{1,4}$/.test(yearParam) && Number(yearParam) > 0 ? yearParam : null;
+  const clearParams = new URLSearchParams({ sort, ...(year ? { year } : {}) });
+  const result = useResource<LibraryEntry[]>(shelfApi);
+  const entries = result && "data" in result ? libraryRows(result.data, status, query, sort) : [];
+
   return <>
     <h1>My Library</h1>
+    <form className="catalog-filters" action="/my-library" aria-label="Library filters">
+      {year && <input type="hidden" name="year" value={year} />}
+      <label>Search by title or author <input type="search" name="q" defaultValue={query} /></label>
+      <div className="catalog-sort">
+        <label htmlFor="library-status">Reading status</label>
+        <select id="library-status" name="status" defaultValue={status}>
+          <option value="">All statuses</option>
+          {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </div>
+      <div className="catalog-sort">
+        <label htmlFor="library-sort">Sort by</label>
+        <select id="library-sort" name="sort" defaultValue={sort}>
+          {Object.entries(librarySorts).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </div>
+      <button type="submit">Apply</button>
+      {(status || query) && <a href={`/my-library?${clearParams}`}>Clear filters</a>}
+    </form>
     {!result ? <p role="status">Loading your shelf…</p>
       : "error" in result ? <p role="alert">{errorMessage(result.error)}</p>
         : result.data.length === 0 ? <p>Your shelf is empty.</p>
-          : <ul className="book-list" aria-label="Your shelf">{result.data.map((entry) =>
-            <li key={entry.isbn13}>
-              <a href={`/books/${encodeURIComponent(entry.isbn13)}`}>{entry.title}</a> — {statusLabels[entry.status]}
-            </li>)}</ul>}
+          : entries.length === 0 ? <p>No books match your library filters.</p>
+            : <ul className="book-list personal-library" aria-label="Your shelf">
+              {entries.map((entry) => <LibraryRow key={entry.isbn13} entry={entry} />)}
+            </ul>}
+    <AnnualReadingGoal year={year} filters={{ q: query, status, sort }} />
   </>;
 }
 

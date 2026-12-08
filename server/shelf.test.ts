@@ -14,6 +14,8 @@ const password = "shelf-test-password";
 const privateBook = "9780140449136";
 const progressBook = "9780441172719";
 const raceBook = "9780547928227";
+const goalBook = "9780141439518";
+const libraryBook = "9780451526342";
 const shelf = "/api/shelf";
 const entry = (isbn13: string) => `${shelf}/${isbn13}`;
 
@@ -34,7 +36,7 @@ beforeAll(async () => {
     { email: other, role: "reader", passwordHash },
     { email: librarian, role: "librarian", passwordHash },
   ] });
-  await db.book.createMany({ data: [privateBook, progressBook, raceBook].map((isbn13) => ({
+  await db.book.createMany({ data: [privateBook, progressBook, raceBook, goalBook, libraryBook].map((isbn13) => ({
     isbn13, title: isbn13, authors: "Test Author", pageCount: 250, publishYear: 2000,
   })) });
 }, 20_000);
@@ -74,7 +76,10 @@ it("scopes every shelf operation to the active account and revokes access on sig
   await staff.get(path).expect(200, "null");
   const own = await owner.get(path).expect(200).expect("Cache-Control", "no-store");
   expect(own.body).toEqual({ isbn13: privateBook, status: "dnf", unit: "pages", position: 0, dnfReason: reason, completionDate: null });
-  await owner.get(shelf).expect(200, [{ isbn13: privateBook, status: "dnf", title: privateBook }]);
+  const ownShelf = await owner.get(shelf).expect(200).expect("Cache-Control", "no-store");
+  expect(ownShelf.body).toEqual([{
+    ...own.body, title: privateBook, authors: ["Test Author"], rating: null, updatedAt: expect.any(String),
+  }]);
 
   await owner.delete("/api/session").expect(204);
   const formerSession = request(app);
@@ -90,7 +95,11 @@ it("validates progress, replaces the latest position, and clears the completion 
   const path = entry(progressBook);
   await agent.put(path).send({ status: "reading" }).expect(200);
   await agent.put(path).send({ status: "reading" }).expect(200);
-  await agent.get(shelf).expect(200, [{ isbn13: progressBook, status: "reading", title: progressBook }]);
+  const initialShelf = await agent.get(shelf).expect(200);
+  expect(initialShelf.body).toEqual([{
+    isbn13: progressBook, status: "reading", title: progressBook, authors: ["Test Author"],
+    completionDate: null, dnfReason: null, position: null, unit: null, rating: null, updatedAt: expect.any(String),
+  }]);
 
   await agent.patch(path).send({ unit: "pages", position: 250 }).expect(200);
   for (const [unit, position] of [["pages", 251], ["pages", 1.25], ["pages", -1], ["percent", 100.01]]) {
@@ -132,4 +141,68 @@ it("does not orphan a shelf entry when adding it competes with catalog deletion"
   }
   await staff.get(catalog).expect(404);
   await owner.get(path).expect(200, "null");
+});
+
+it("projects only the active account's rating and advances recency only on saved shelf changes", async () => {
+  const { agent: owner } = await signIn(reader);
+  const { agent: staff } = await signIn(librarian, "librarian");
+  const accountId = (await db!.account.findUniqueOrThrow({ where: { email: reader } })).id;
+  const path = entry(libraryBook);
+  const savedRow = { accountId, isbn13: libraryBook };
+  const findRow = (rows: Array<{ isbn13: string }>) => rows.find(({ isbn13 }) => isbn13 === libraryBook);
+  const previous = new Date("2000-01-01T00:00:00Z");
+  await db!.shelfEntry.create({ data: { ...savedRow, status: "reading" } });
+  await db!.book.update({ where: { isbn13: libraryBook }, data: { authors: "First Author\nSecond Author" } });
+
+  await staff.put(`/api/reviews/${libraryBook}`).send({ rating: 5 }).expect(204);
+  expect(findRow((await owner.get(shelf).expect(200)).body)).toMatchObject({
+    authors: ["First Author", "Second Author"], rating: null, updatedAt: null,
+  });
+
+  // Use an older timestamp to avoid clock-resolution dependence when asserting a write.
+  await db!.shelfEntry.update({ where: { accountId_isbn13: savedRow }, data: { updatedAt: previous } });
+  await owner.patch(path).send({ position: 50, unit: "percent" }).expect(200);
+  const changed = findRow((await owner.get(shelf).expect(200)).body);
+  expect(changed).toMatchObject({ position: 50, unit: "percent", updatedAt: expect.any(String) });
+  expect(Date.parse((changed as { updatedAt: string }).updatedAt)).toBeGreaterThan(previous.getTime());
+
+  await owner.patch(path).send({ position: 101, unit: "percent" }).expect(400);
+  await staff.patch(`/api/books/${libraryBook}`).send({
+    title: "Updated Title", authors: ["New Author"], pageCount: 250, publishYear: 2000,
+  }).expect(204);
+  await owner.put(`/api/reviews/${libraryBook}`).send({ rating: 3.25 }).expect(204);
+  expect(findRow((await owner.get(shelf).expect(200)).body)).toEqual({
+    ...changed, title: "Updated Title", authors: ["New Author"], rating: 3.25,
+  });
+  expect(findRow((await staff.get(shelf).expect(200)).body)).toBeUndefined();
+});
+
+it("scopes annual targets and counts to the session and validates before saving", async () => {
+  const { agent: owner, cookie } = await signIn(reader);
+  const { agent: staff } = await signIn(librarian, "librarian");
+  const goal = "/api/reading-goal?year=2032";
+  const next = "/api/reading-goal?year=2033";
+  const accountId = (await db!.account.findUniqueOrThrow({ where: { email: reader } })).id;
+
+  await owner.put(entry(goalBook)).send({ status: "finished", completionDate: "2032-12-31" }).expect(200);
+  await staff.put(entry(goalBook)).send({ status: "finished", completionDate: "2033-01-01" }).expect(200);
+  await owner.get(goal).expect(200, { year: 2032, finished: 1, target: null });
+  await staff.get(goal).expect(200, { year: 2032, finished: 0, target: null });
+  await owner.get(next).expect(200, { year: 2033, finished: 0, target: null });
+  await staff.get(next).expect(200, { year: 2033, finished: 1, target: null });
+  await owner.put(goal).send({ target: 3 }).expect(200, { year: 2032, finished: 1, target: 3 });
+  await owner.put(next).send({ target: 7 }).expect(200, { year: 2033, finished: 0, target: 7 });
+  await staff.put(goal + `&accountId=${accountId}`).send({ accountId, target: 99 })
+    .expect(200, { year: 2032, finished: 0, target: 99 });
+  for (const target of [0, -1, 1.5, null, "4", Number.MAX_SAFE_INTEGER + 1]) {
+    await owner.put(goal).send({ target }).expect(400);
+  }
+  await owner.get(goal).expect(200, { year: 2032, finished: 1, target: 3 }).expect("Cache-Control", "no-store");
+  await owner.put(goal).send({ target: 1 }).expect(200, { year: 2032, finished: 1, target: 1 });
+  await owner.get(next).expect(200, { year: 2033, finished: 0, target: 7 });
+  await owner.get("/api/reading-goal?year=0").expect(400);
+  await owner.put("/api/reading-goal").send({ target: 1 }).expect(400);
+  await owner.delete("/api/session").expect(204);
+  await request(app).get(goal).set("Cookie", cookie).expect(401);
+  await request(app).put(goal).set("Cookie", cookie).send({ target: 2 }).expect(401);
 });

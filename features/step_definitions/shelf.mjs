@@ -20,8 +20,7 @@ When("I change my shelf status to {string}", async function (status) {
 Then("my shelf lists {string} as {string}", async function (title, status) {
   const row = this.page.getByRole("list", { name: "Your shelf" }).getByRole("listitem")
     .filter({ has: this.page.getByRole("link", { name: title, exact: true }) });
-  await row.waitFor();
-  assert.equal(await row.textContent(), `${title} — ${status}`);
+  await row.getByText(status, { exact: true }).waitFor();
 });
 
 Then("my shelf does not list {string}", async function (title) {
@@ -99,9 +98,9 @@ Then("the shelf controls fit the screen", async function () {
 });
 
 async function finish(page, date) {
-  const save = await button(page, "Save shelf status").count() ? "Save shelf status" : "Add to my shelf";
   await field(page, "Reading status").selectOption({ label: "Finished" });
   await field(page, "Completion date (optional)").fill(date);
+  const save = await button(page, "Save shelf status").count() ? "Save shelf status" : "Add to my shelf";
   await button(page, save).click();
 }
 

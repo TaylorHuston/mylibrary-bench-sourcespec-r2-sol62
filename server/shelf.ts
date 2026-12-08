@@ -46,12 +46,25 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
   });
 
   router.get("/", async (_req, res) => {
+    const accountId: number = res.locals.accountId;
     const entries = await prisma.shelfEntry.findMany({
-      where: { accountId: res.locals.accountId },
-      select: { isbn13: true, status: true, book: { select: { title: true } } },
+      where: { accountId },
+      select: {
+        ...entryFields, updatedAt: true,
+        book: {
+          select: {
+            title: true, authors: true,
+            contributions: { where: { accountId }, select: { quarterStars: true } },
+          },
+        },
+      },
       orderBy: [{ book: { title: "asc" } }, { isbn13: "asc" }],
     });
-    res.json(entries.map(({ book, ...entry }) => ({ ...entry, title: book.title })));
+    res.json(entries.map(({ book, ...entry }) => {
+      const quarterStars = book.contributions[0]?.quarterStars;
+      return { ...entry, title: book.title, authors: book.authors.split("\n"),
+        rating: quarterStars == null ? null : quarterStars / 4 };
+    }));
   });
 
   router.param("isbn13", (_req, res, next, isbn13: string) => {
@@ -86,7 +99,7 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
     }
 
     const fields = { status, completionDate: status === "finished" ? completionDate(input.completionDate) : null,
-      dnfReason: null as string | null };
+      dnfReason: null as string | null, updatedAt: new Date() };
     let position: { position: number; unit: string } | undefined;
     if (status === "dnf") {
       position = readingPosition(input, book.pageCount);
@@ -119,7 +132,7 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
     const data = readingPosition(req.body ?? {}, book.pageCount);
     const [entry] = await prisma.shelfEntry.updateManyAndReturn({
       where: { accountId: res.locals.accountId, isbn13, status: "reading" },
-      data,
+      data: { ...data, updatedAt: new Date() },
       select: entryFields,
     });
     if (!entry) res.status(409).json({ error: "Set this book to Reading before logging progress." });

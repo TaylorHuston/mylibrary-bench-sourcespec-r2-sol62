@@ -106,8 +106,22 @@ select {
   font-size: 0.875rem;
 }
 
-.book-list li + li {
+.book-list > li + li {
   margin-top: 0.75rem;
+}
+
+.personal-library {
+  overflow-wrap: anywhere;
+}
+
+.library-entry-details {
+  list-style: none;
+  padding: 0;
+  margin-block-start: 0.25rem;
+}
+
+.annual-goal {
+  margin-block-start: 2rem;
 }
 
 .book-cover {
