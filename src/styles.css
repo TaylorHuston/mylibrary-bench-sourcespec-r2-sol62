@@ -63,3 +63,63 @@ button {
 [role="alert"] {
   color: #991b1b;
 }
+
+.catalog-filters,
+.actions,
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.catalog-filters label,
+.catalog-sort,
+.book-form label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.book-form {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 30rem;
+  margin-block: 1rem;
+}
+
+.book-form input,
+.book-form textarea,
+.catalog-filters input {
+  width: 100%;
+}
+
+textarea,
+select {
+  font: inherit;
+  padding: 0.5rem;
+}
+
+.book-list li + li {
+  margin-top: 0.75rem;
+}
+
+.book-cover {
+  display: block;
+  max-width: min(12rem, 100%);
+  height: auto;
+}
+
+.book-details {
+  overflow-wrap: anywhere;
+}
+
+dialog {
+  max-width: min(28rem, calc(100% - 2rem));
+  border: 1px solid #a1a1aa;
+  border-radius: 0.5rem;
+}
+
+dialog::backdrop {
+  background: #18181b80;
+}

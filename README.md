@@ -26,3 +26,14 @@ in [the PRD](PRD.md). Reset deletes the selected SQLite database. The seeded acc
 use a public benchmark password and are not suitable for an exposed deployment.
 Sessions survive page refresh, expire after eight hours, and end on sign-out or server
 restart.
+
+## Shared catalog
+
+A benchmark reset also seeds 12 books. Signed-in users can browse and add books at
+`/catalog`; book detail links use canonical ISBN-13. Librarians can edit and delete
+existing entries.
+
+Set `ISBN_API_BASE_URL` in the app server's environment to use an ISBN provider.
+MyLibrary checks its own catalog first. If the provider is not configured, has no
+match, fails, or times out, users can enter book metadata manually. The browser
+BDD suite uses a controlled loopback ISBN provider; it does not require a live service.

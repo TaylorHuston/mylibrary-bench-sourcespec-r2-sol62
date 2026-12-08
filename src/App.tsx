@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { pageAccess, type Identity, type Page } from "./page-access.js";
+import { BookDetails, Catalog } from "./catalog.js";
 
 const sessionUrl = "/api/session";
 const pages = new Map<string, Page>([
@@ -127,7 +128,8 @@ export function ProtectedPage({ page, account }: { page: Page | undefined; accou
 export function App() {
   const [session, setSession] = useState<SessionState>({ state: "loading" });
   const path = window.location.pathname;
-  const page = pages.get(path);
+  const bookIsbn = /^\/books\/([^/]+)$/.exec(path)?.[1];
+  const page = pages.get(path) ?? (bookIsbn ? { title: "Book details" } : undefined);
   const account = session.state === "ready" ? session.account : null;
   let redirect: string | undefined;
   if (session.state === "ready") {
@@ -174,7 +176,11 @@ export function App() {
         ? <p role="status">Loading…</p>
         : path === "/login"
           ? <SignIn />
-          : <ProtectedPage page={page} account={account} />}
+          : account && path === "/catalog"
+            ? <Catalog />
+            : account && bookIsbn
+              ? <BookDetails isbn13={bookIsbn} canCurate={account.role === "librarian"} />
+              : <ProtectedPage page={page} account={account} />}
     </Shell>
   );
 }

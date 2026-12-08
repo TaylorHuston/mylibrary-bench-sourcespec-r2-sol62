@@ -55,21 +55,25 @@ export function createSessionRouter() {
     res.json({ email: account.email, role: account.role });
   });
 
-  router.get("/", async (req, res) => {
+  async function readIdentity(req: Request) {
     const token = sessionToken(req);
     const session = token ? sessions.get(token) : undefined;
     if (!session || session.expiresAt <= Date.now()) {
       revoke(req);
-      res.status(401).json({ error: "Sign in required." });
-      return;
+      return null;
     }
 
     const identity = await prisma.account.findUnique({
       where: { id: session.accountId },
       select: identityFields,
     });
+    if (!identity) revoke(req);
+    return identity;
+  }
+
+  router.get("/", async (req, res) => {
+    const identity = await readIdentity(req);
     if (!identity) {
-      revoke(req);
       res.status(401).json({ error: "Sign in required." });
       return;
     }
@@ -82,5 +86,7 @@ export function createSessionRouter() {
     res.status(204).end();
   });
 
-  return router;
+  return { router, readIdentity };
 }
+
+export type ReadIdentity = ReturnType<typeof createSessionRouter>["readIdentity"];

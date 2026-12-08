@@ -13,3 +13,13 @@ model Account {
   passwordHash String
   role         String
 }
+
+model Book {
+  isbn13      String  @id
+  title       String
+  authors     String
+  pageCount   Int
+  publishYear Int
+  description String?
+  coverUrl    String?
+}
