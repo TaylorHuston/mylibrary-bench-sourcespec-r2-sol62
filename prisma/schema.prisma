@@ -7,4 +7,9 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Add domain models below as stories are implemented.
+model Account {
+  id           Int    @id @default(autoincrement())
+  email        String @unique
+  passwordHash String
+  role         String
+}

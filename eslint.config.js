@@ -25,4 +25,10 @@ export default tseslint.config(
       globals: globals.node,
     },
   },
+  {
+    files: ["features/**/*.mjs"],
+    languageOptions: {
+      globals: { ...globals.node, ...globals.browser },
+    },
+  },
 );

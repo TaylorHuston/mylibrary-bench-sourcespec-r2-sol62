@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express, { type Express } from "express";
 import { prisma } from "./db.js";
+import { createSessionRouter } from "./session.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const clientDistDir = path.resolve(currentDir, "..", "client");
@@ -18,6 +19,11 @@ export function createApp(): Express {
     } catch {
       res.status(503).json({ status: "error", db: "unavailable" });
     }
+  });
+
+  app.use("/api/session", createSessionRouter());
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Not found." });
   });
 
   if (fs.existsSync(clientDistDir)) {
