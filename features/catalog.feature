@@ -6,6 +6,8 @@ Feature: Shared book catalog
     A fresh view sorts by title ascending. Search matches title, authors, or ISBN.
     Search and sort apply before pagination. Search, sort, and page can be bookmarked.
     Each catalog result shows the community rating summary, not written reviews.
+    Its average and count exclude ratings from reviews hidden by moderation,
+    just as on book details.
 
     Scenario: The seeded catalog spans multiple pages
       Given I am signed in as "reader1@mylibrary.local"

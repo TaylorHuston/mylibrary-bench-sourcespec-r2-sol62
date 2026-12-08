@@ -2,11 +2,13 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { pageAccess, type Identity, type Page } from "./page-access.js";
 import { BookDetails, Catalog } from "./catalog.js";
 import { MyLibrary } from "./shelf.js";
+import { Moderation } from "./moderation.js";
 
 const sessionUrl = "/api/session";
 const pages = new Map<string, Page>([
   ["/catalog", { title: "Catalog" }],
   ["/my-library", { title: "My Library" }],
+  ["/moderation", { title: "Moderation", roles: ["librarian"] }],
 ]);
 
 type SessionState =
@@ -101,6 +103,8 @@ function Shell({ account, children }: { account: Identity | null; children: Reac
             <nav aria-label="Primary">
               <a href="/catalog" aria-current={window.location.pathname === "/catalog" ? "page" : undefined}>Catalog</a>
               <a href="/my-library" aria-current={window.location.pathname === "/my-library" ? "page" : undefined}>My Library</a>
+              {account.role === "librarian" &&
+                <a href="/moderation" aria-current={window.location.pathname === "/moderation" ? "page" : undefined}>Moderation</a>}
             </nav>
             <span className="app-identity">{account.email} ({account.role})</span>
             <button type="button" disabled={signingOut} onClick={signOut}>Sign out</button>
@@ -183,7 +187,9 @@ export function App() {
               ? <BookDetails isbn13={bookIsbn} canCurate={account.role === "librarian"} />
               : account && path === "/my-library"
                 ? <MyLibrary />
-                : <ProtectedPage page={page} account={account} />}
+                : path === "/moderation" && pageAccess(page, account) === "allowed"
+                  ? <Moderation />
+                  : <ProtectedPage page={page} account={account} />}
     </Shell>
   );
 }

@@ -209,3 +209,135 @@ it("does not orphan a contribution when saving competes with catalog deletion", 
   expect(await db!.contribution.count({ where: { isbn13: raceBook } })).toBe(0);
   await author.get(detail(raceBook)).expect(404);
 });
+
+const moderation = "/api/moderation";
+const flags = (isbn: string) => `${review(isbn)}/flags`;
+
+it("authorizes reporting and moderation, dismisses one flag, and hides without changing personal reading data", async () => {
+  const isbn = "9781234569204";
+  const { agent: author } = await signIn(reader);
+  const { agent: peer } = await signIn(other);
+  const { agent: staff } = await signIn(librarian);
+  const guest = request(app);
+  await staff.post(books).send(book(isbn)).expect(201);
+  await author.put(review(isbn)).send({ rating: 4.25, reviewText: "Initial review" }).expect(204);
+  await peer.put(review(isbn)).send({ rating: 3.25 }).expect(204);
+  await author.put(shelf(isbn)).send({ status: "finished", completionDate: "2020-04-20" }).expect(200);
+  await author.post(`${shelf(isbn)}/reads`).send({
+    status: "dnf", position: 15, unit: "pages", dnfReason: "Private stopping reason",
+  }).expect(201);
+  await author.put("/api/reading-goal?year=2020").send({ target: 3 }).expect(200);
+  const snapshot = async () => Promise.all([shelf(isbn), `${shelf(isbn)}/reads`, "/api/shelf", "/api/reading-goal?year=2020"]
+    .map(async (path) => (await author.get(path).expect(200)).body));
+  const readingBefore = await snapshot();
+  const before = await expectSummary(peer, isbn, 3.75, 2);
+  const target = before.reviewFlagTargets[reader];
+  expect(Object.keys((await author.get(detail(isbn)).expect(200)).body.reviewFlagTargets)).toEqual([]);
+  await guest.post(flags(isbn)).send({ target, reason: "Report" }).expect(401);
+  await author.post(flags(isbn)).send({ target, reason: "Self-report" }).expect(400);
+  await peer.post(flags(isbn)).send({ target, reason: "  " }).expect(400);
+  const results = await Promise.all([1, 2].map(() => peer.post(flags(isbn)).send({ target, reason: "Peer report" })));
+  expect(results.map(({ status }) => status).sort()).toEqual([204, 409]);
+  await staff.post(flags(isbn)).send({ target, reason: "Second report" }).expect(204);
+  await author.put(review(isbn)).send({ rating: 4.25, reviewText: "Current review" }).expect(204);
+  const open = async () => (await staff.get(moderation).expect(200)).body as { id: string; reason: string; reviewText: string }[];
+  const queue = await open();
+  expect(queue.map(({ reason }) => reason).sort()).toEqual(["Peer report", "Second report"]);
+  expect(queue.map(({ reviewText }) => reviewText)).toEqual(["Current review", "Current review"]);
+  const first = queue.find(({ reason }) => reason === "Peer report")!;
+  const second = queue.find(({ reason }) => reason === "Second report")!;
+  const action = (id: string, decision: string) => `${moderation}/${id}/${decision}`;
+  for (const [client, status] of [[guest, 401], [peer, 403]] as const) {
+    await client.get(moderation).expect(status);
+    await client.post(action(first.id, "dismiss")).expect(status);
+    await client.post(action(first.id, "hide")).send({ reason: "Not authorized" }).expect(status);
+  }
+  await staff.post(action(first.id, "dismiss")).expect(204);
+  expect(await open()).toEqual([second]);
+  expect((await expectSummary(peer, isbn, 3.75, 2)).reviews[0].reviewText).toBe("Current review");
+  await peer.post(flags(isbn)).send({ target, reason: "New open flag" }).expect(204);
+  await staff.post(action(second.id, "hide")).send({ reason: " " }).expect(400);
+  expect(await open()).toHaveLength(2);
+  await staff.post(action(second.id, "hide")).send({ reason: " Guidelines violation " }).expect(204);
+  expect(await open()).toEqual([]);
+  await staff.post(action(first.id, "hide")).send({ reason: "Stale decision" }).expect(404);
+  await peer.post(flags(isbn)).send({ target, reason: "Stale report" }).expect(404);
+  for (const viewer of [peer, staff]) {
+    const result = await expectSummary(viewer, isbn, 3.25, 1);
+    expect(result.reviews).toEqual([]);
+    expect(result.reviewFlagTargets).toEqual({});
+    expect(JSON.stringify(result)).not.toMatch(/Current review|Guidelines violation|Peer report|Second report/);
+  }
+  await author.put(review(isbn)).send({ rating: 1, reviewText: "Edited" }).expect(409);
+  await author.delete(review(isbn)).expect(409);
+  await author.put(review(isbn)).send({ rating: 5 }).expect(409);
+  const after = await expectSummary(author, isbn, 3.25, 1);
+  expect(after.myReviewHideReason).toBe("Guidelines violation");
+  expect(after.myContribution.rating).toBe(4.25);
+  expect(JSON.stringify(after)).not.toMatch(/Peer report|Second report|New open flag/);
+  expect(await snapshot()).toEqual(readingBefore);
+  await author.put(shelf(isbn)).send({ status: "reading" }).expect(200);
+  await expectSummary(author, isbn, 3.25, 1);
+  await staff.delete(detail(isbn)).expect(409);
+});
+
+it("retires reports and stale targets when a written review is cleared, deleted, or removed with its book", async () => {
+  const isbn = "9781234569211";
+  const { agent: author } = await signIn(reader);
+  const { agent: peer } = await signIn(other);
+  const { agent: staff } = await signIn(librarian);
+  const path = review(isbn);
+  await staff.post(books).send(book(isbn)).expect(201);
+  for (const remove of [
+    async () => { await author.put(path).send({ rating: 4 }).expect(204); },
+    async () => { await author.delete(path).expect(204); },
+    async () => {
+      await staff.delete(detail(isbn)).expect(204);
+      await staff.post(books).send(book(isbn)).expect(201);
+    },
+  ]) {
+    await author.put(path).send({ reviewText: "Text only" }).expect(204);
+    const firstTarget = (await peer.get(detail(isbn)).expect(200)).body.reviewFlagTargets[reader];
+    await peer.post(flags(isbn)).send({ target: firstTarget, reason: "Old report" }).expect(204);
+    const [{ id }] = (await staff.get(moderation).expect(200)).body;
+    await remove();
+    expect((await staff.get(moderation).expect(200)).body).toEqual([]);
+    await author.put(path).send({ reviewText: "Replacement text" }).expect(204);
+    await peer.post(flags(isbn)).send({ target: firstTarget, reason: "Stale report" }).expect(404);
+    await staff.post(`${moderation}/${id}/hide`).send({ reason: "Stale hide" }).expect(404);
+  }
+  await peer.put(path).send({ rating: 3.75 }).expect(204);
+  const before = await expectSummary(peer, isbn, 3.75, 1);
+  await peer.post(flags(isbn)).send({ target: before.reviewFlagTargets[reader], reason: "Report text only" }).expect(204);
+  const [{ id }] = (await staff.get(moderation).expect(200)).body;
+  await staff.post(`${moderation}/${id}/hide`).send({ reason: "Hide text only" }).expect(204);
+  expect((await expectSummary(peer, isbn, 3.75, 1)).reviews).toEqual([]);
+  await staff.delete(detail(isbn)).expect(204);
+});
+
+it("keeps a hide coherent with competing edits and reports on a pre-moderation review", async () => {
+  const isbn = "9781234569235";
+  const { agent: author } = await signIn(reader);
+  const { agent: peer } = await signIn(other);
+  const { agent: staff } = await signIn(librarian);
+  await staff.post(books).send(book(isbn)).expect(201);
+  const account = await db!.account.findUniqueOrThrow({ where: { email: reader } });
+  await db!.contribution.create({ data: { accountId: account.id, isbn13: isbn, quarterStars: 17, reviewText: "Existing review" } });
+  const before = await expectSummary(peer, isbn, 4.25, 1);
+  const target = before.reviewFlagTargets[reader];
+  expect(before.reviews[0].reviewText).toBe("Existing review");
+  await peer.post(flags(isbn)).send({ target, reason: "First flag" }).expect(204);
+  const [{ id }] = (await staff.get(moderation).expect(200)).body;
+  const [edit, flag] = await Promise.all([
+    author.put(review(isbn)).send({ rating: 2, reviewText: "Edited review" }),
+    staff.post(flags(isbn)).send({ target, reason: "Competing flag" }),
+    staff.post(`${moderation}/${id}/hide`).send({ reason: "Hide decision" }).expect(204),
+  ]);
+  expect([204, 409]).toContain(edit.status);
+  expect([204, 404]).toContain(flag.status);
+  expect((await staff.get(moderation).expect(200)).body).toEqual([]);
+  const after = await expectSummary(author, isbn, null, 0);
+  expect(after.reviews).toEqual([]);
+  expect(after.myReviewHideReason).toBe("Hide decision");
+  expect(after.myContribution.rating).toBe(edit.status === 204 ? 2 : 4.25);
+});

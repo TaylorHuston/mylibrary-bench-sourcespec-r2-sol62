@@ -7,7 +7,8 @@ Feature: Quarter-star ratings and community reviews
     a rating must be from 0.25 through 5.00 in increments of 0.25. The author can
     clear either the rating or the text while keeping the other.
     No shelf entry is required. Only the author can edit or individually delete
-    a contribution; deletion requires confirmation.
+    a contribution that is not hidden by moderation; deletion requires confirmation.
+    A hidden contribution cannot be edited, deleted, or replaced by the author.
 
     Scenario: Saving, editing, and removing my contribution
       Given I am signed in as "reader1@mylibrary.local"
@@ -86,9 +87,11 @@ Feature: Quarter-star ratings and community reviews
     the arithmetic mean and the count only if the account has no retained
     finish for the same book. A retained finish keeps the rating eligible
     after a Did Not Finish re-read, but never adds a second rating. Leaving
-    Did Not Finish or removing the shelf entry restores eligibility. Written
-    reviews remain visible; text-only reviews have no rating to count. Other
-    accounts cannot see private reading history or individual exclusions.
+    Did Not Finish or removing the shelf entry restores eligibility unless
+    moderation has hidden the review. Reading status alone does not hide written
+    reviews. A hidden review is absent from the community list and its rating
+    does not count. Text-only reviews have no rating to count. Other accounts
+    cannot see private reading history or individual exclusions.
 
     Scenario: A written review can be saved without rating the book
       Given I am signed in as "reader1@mylibrary.local"

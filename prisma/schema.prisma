@@ -14,6 +14,7 @@ model Account {
   role         String
   shelf        ShelfEntry[]
   contributions Contribution[]
+  reviewFlags   ReviewFlag[]
   readingGoals  ReadingGoal[]
   tags          PersonalTag[]
 }
@@ -113,9 +114,24 @@ model Contribution {
   isbn13       String
   quarterStars Int?
   reviewText   String?
+  reviewKey    String?
+  hideReason   String?
+  flags        ReviewFlag[]
   account      Account @relation(fields: [accountId], references: [id])
   book         Book    @relation(fields: [isbn13], references: [isbn13], onDelete: Cascade)
 
   @@id([accountId, isbn13])
   @@index([isbn13])
+}
+
+model ReviewFlag {
+  id         String @id @default(uuid())
+  reporterId Int
+  authorId   Int
+  isbn13     String
+  reason     String
+  reporter   Account      @relation(fields: [reporterId], references: [id])
+  review     Contribution @relation(fields: [authorId, isbn13], references: [accountId, isbn13], onDelete: Cascade)
+
+  @@unique([authorId, isbn13, reporterId])
 }

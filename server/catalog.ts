@@ -3,7 +3,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { prisma } from "./db.js";
 import { canonicalIsbn } from "./isbn.js";
 import { labelIdentity } from "./labels.js";
-import { ratingInputs, ratingSummary } from "./reviews.js";
+import { flagTarget, ratingInputs, ratingSummary } from "./reviews.js";
 import type { ReadIdentity } from "./session.js";
 
 const pageSize = 5;
@@ -155,7 +155,7 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
         warnings: { orderBy: { key: "asc" }, select: { key: true, label: true } },
         contributions: {
           orderBy: { accountId: "asc" },
-          select: { ...ratingInputs.contributions.select, reviewText: true, account: { select: { email: true } } },
+          select: { ...ratingInputs.contributions.select, reviewText: true, reviewKey: true, account: { select: { email: true } } },
         },
       },
     });
@@ -164,15 +164,20 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
       return;
     }
     const { contributions, shelf, warnings, ...book } = found;
-    const own = contributions.find(({ accountId }) => accountId === res.locals.accountId);
+    const viewerId: number = res.locals.accountId;
+    const own = contributions.find(({ accountId }) => accountId === viewerId);
+    const visible = contributions.filter(({ reviewText, hideReason }) => reviewText && hideReason === null);
     const stars = (quarterStars: number | null) => quarterStars === null ? null : quarterStars / 4;
     res.json({
       ...bookView(book),
       warnings,
       ratingSummary: ratingSummary(contributions, shelf),
       myContribution: own ? { rating: stars(own.quarterStars), reviewText: own.reviewText } : null,
-      reviews: contributions.flatMap(({ quarterStars, reviewText, account }) =>
-        reviewText ? [{ rating: stars(quarterStars), reviewText, reviewerEmail: account.email }] : []),
+      myReviewHideReason: own?.hideReason ?? null,
+      reviews: visible.map(({ quarterStars, reviewText, account }) =>
+        ({ rating: stars(quarterStars), reviewText, reviewerEmail: account.email })),
+      reviewFlagTargets: Object.fromEntries(visible.filter(({ accountId }) => accountId !== viewerId)
+        .map(({ accountId, reviewKey, account }) => [account.email, flagTarget(accountId, reviewKey)])),
     });
   });
 

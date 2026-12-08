@@ -5,6 +5,7 @@ Feature: Sign-in and private navigation
   Rule: Protected pages require an active session
     The shell shows the account email, role, links to Catalog and My Library, and
     a Sign out control on every signed-in page, including error pages.
+    Only librarians also see the Moderation navigation link.
 
     Scenario Outline: Opening a private page while signed out
       When I open <page> while signed out

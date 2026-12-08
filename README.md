@@ -88,6 +88,16 @@ read excludes that account's rating only if the account has no retained finish f
 that book. Written reviews remain visible. Librarian deletion of an unshelved book
 removes its ratings and reviews as well.
 
+### Review moderation
+
+Signed-in users can flag another account's written review from book details with
+a nonblank reason. Only one open flag per reporter and review is allowed.
+Librarians use **Moderation** to see current review text and open flags. Dismissing
+one flag does not affect the review; hiding with a reason and confirmation
+resolves all its open flags and removes its text and rating from community view.
+The author sees the hide reason and cannot edit, delete, or repost that
+contribution. Their saved personal rating, shelf, and reading goal are unchanged.
+
 For an existing SQLite database, apply the additive schema updates with
 `npm run db:push` against the intended database. A previously saved reading state
 remains the current session (unless it was Want to read), and an existing dated

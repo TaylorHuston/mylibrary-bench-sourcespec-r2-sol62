@@ -15,7 +15,13 @@ type Book = {
 };
 type RatedBook = Book & { ratingSummary: RatingSummaryData };
 type Warning = { key: string; label: string };
-type DetailedBook = RatedBook & { myContribution: Contribution | null; reviews: WrittenReview[]; warnings: Warning[] };
+type DetailedBook = RatedBook & {
+  myContribution: Contribution | null;
+  myReviewHideReason: string | null;
+  reviews: WrittenReview[];
+  reviewFlagTargets: Record<string, string>;
+  warnings: Warning[];
+};
 type CatalogResult = { books: RatedBook[]; page: number; pageCount: number; warningOptions: Warning[] };
 type LookupResult =
   | { kind: "existing" | "found"; book: Book }
@@ -238,7 +244,8 @@ export function BookDetails({ isbn13, canCurate }: { isbn13: string; canCurate: 
     </section>
     <RatingSummary summary={book.ratingSummary} />
     <BookShelf isbn13={book.isbn13} pageCount={book.pageCount} onEligibilityChange={refreshDetails} />
-    <CommunityReviews isbn13={book.isbn13} reviews={book.reviews} mine={book.myContribution} onChange={refreshDetails} />
+    <CommunityReviews isbn13={book.isbn13} reviews={book.reviews} mine={book.myContribution}
+      hideReason={book.myReviewHideReason} flagTargets={book.reviewFlagTargets} onChange={refreshDetails} />
     {canCurate && <>
       <div className="actions">
         {!editing && <button onClick={() => setEditing(true)}>Edit book</button>}
