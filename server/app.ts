@@ -5,6 +5,7 @@ import express, { type Express } from "express";
 import { prisma } from "./db.js";
 import { createSessionRouter } from "./session.js";
 import { createCatalogRouter } from "./catalog.js";
+import { createShelfRouter } from "./shelf.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const clientDistDir = path.resolve(currentDir, "..", "client");
@@ -25,6 +26,7 @@ export function createApp(): Express {
   const session = createSessionRouter();
   app.use("/api/session", session.router);
   app.use("/api/books", createCatalogRouter(session.readIdentity));
+  app.use("/api/shelf", createShelfRouter(session.readIdentity));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found." });
   });

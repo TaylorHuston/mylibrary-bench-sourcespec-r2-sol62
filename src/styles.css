@@ -90,6 +90,7 @@ button {
 
 .book-form input,
 .book-form textarea,
+.book-form select,
 .catalog-filters input {
   width: 100%;
 }
@@ -98,6 +99,11 @@ textarea,
 select {
   font: inherit;
   padding: 0.5rem;
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 0.875rem;
 }
 
 .book-list li + li {

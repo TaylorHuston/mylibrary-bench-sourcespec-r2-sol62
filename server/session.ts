@@ -65,7 +65,7 @@ export function createSessionRouter() {
 
     const identity = await prisma.account.findUnique({
       where: { id: session.accountId },
-      select: identityFields,
+      select: { id: true, ...identityFields },
     });
     if (!identity) revoke(req);
     return identity;
@@ -77,7 +77,7 @@ export function createSessionRouter() {
       res.status(401).json({ error: "Sign in required." });
       return;
     }
-    res.json(identity);
+    res.json({ email: identity.email, role: identity.role });
   });
 
   router.delete("/", (req, res) => {

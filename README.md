@@ -31,9 +31,21 @@ restart.
 
 A benchmark reset also seeds 12 books. Signed-in users can browse and add books at
 `/catalog`; book detail links use canonical ISBN-13. Librarians can edit and delete
-existing entries.
+existing entries, but confirmed deletion is refused while the book is on any personal shelf.
 
 Set `ISBN_API_BASE_URL` in the app server's environment to use an ISBN provider.
 MyLibrary checks its own catalog first. If the provider is not configured, has no
 match, fails, or times out, users can enter book metadata manually. The browser
 BDD suite uses a controlled loopback ISBN provider; it does not require a live service.
+
+## Personal reading shelf
+
+Either signed-in role can manage their own shelf from a book's detail page and
+reopen saved books from My Library. A reading entry holds its latest page or
+percentage. Finished entries store a calendar date (the server's local date by
+default), and Did Not Finish requires a stopping point and reason. Removing a
+shelf entry leaves the shared catalog and other accounts' shelves unchanged.
+
+For an existing SQLite database, apply the additive shelf schema with
+`npm run db:push` against the intended database. Do not use `npm run db:reset`
+to upgrade a database you want to keep.

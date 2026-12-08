@@ -12,6 +12,7 @@ model Account {
   email        String @unique
   passwordHash String
   role         String
+  shelf        ShelfEntry[]
 }
 
 model Book {
@@ -22,4 +23,20 @@ model Book {
   publishYear Int
   description String?
   coverUrl    String?
+  shelf       ShelfEntry[]
+}
+
+model ShelfEntry {
+  accountId      Int
+  isbn13         String
+  status         String
+  position       Float?
+  unit           String?
+  completionDate String?
+  dnfReason      String?
+  account        Account @relation(fields: [accountId], references: [id])
+  book           Book    @relation(fields: [isbn13], references: [isbn13], onDelete: Restrict)
+
+  @@id([accountId, isbn13])
+  @@index([isbn13])
 }

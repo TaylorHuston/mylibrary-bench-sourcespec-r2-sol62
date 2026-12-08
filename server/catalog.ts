@@ -143,9 +143,15 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
   });
 
   router.delete("/:isbn13", async (req, res) => {
-    const { count } = await prisma.book.deleteMany({ where: { isbn13: recordKey(req) } });
-    if (!count) res.status(404).json({ error: "Book not found." });
-    else res.sendStatus(204);
+    try {
+      const { count } = await prisma.book.deleteMany({ where: { isbn13: recordKey(req) } });
+      if (!count) res.status(404).json({ error: "Book not found." });
+      else res.sendStatus(204);
+    } catch (error) {
+      // The shelf's restrictive foreign key decides at the point of deletion.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2003") throw error;
+      res.status(409).json({ error: "This book cannot be deleted while it is on a personal shelf." });
+    }
   });
 
   router.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {

@@ -143,7 +143,9 @@ Feature: Shared book catalog
       Then the catalog results are "One Shared Copy"
 
   Rule: Only librarians can edit or delete a catalog entry
-    A deletion needs explicit confirmation. An edit preserves the canonical ISBN-13.
+    A deletion needs explicit confirmation and no shelf may contain the book.
+    A blocked deletion leaves the catalog and shelves unchanged and does not
+    reveal whose shelves contain the book. An edit preserves the canonical ISBN-13.
 
     Scenario: Readers cannot curate books
       Given I am signed in as "reader1@mylibrary.local"
@@ -176,7 +178,7 @@ Feature: Shared book catalog
 
     Scenario: Canceling and then confirming a deletion
       Given I am signed in as "librarian@mylibrary.local"
-      And the catalog contains "A Book to Delete" with ISBN "9781234567859"
+      And the catalog contains a new unshelved book "A Book to Delete" with ISBN "9781234567859"
       When I open the details for ISBN "9781234567859"
       And I cancel deletion of the book
       Then I see the canonical details for "A Book to Delete" by "Ada Author", ISBN "9781234567859", 250 pages, published in 2000
@@ -184,4 +186,35 @@ Feature: Shared book catalog
       And I search the catalog for "9781234567859"
       Then the catalog shows no matches
       When I open the details for ISBN "9781234567859"
+      Then I see that the book was not found
+
+    Scenario: Catalog deletion is blocked until the last shelf entry is removed
+      Given I am signed in as "reader1@mylibrary.local"
+      And the catalog contains "A Shelved Book" with ISBN "9781234567866"
+      When I open the details for ISBN "9781234567866"
+      And I add the book to my shelf as "Want to read"
+      Then I see "On your shelf: Want to read"
+      When I sign out
+      And I sign in as the catalog account "librarian@mylibrary.local"
+      And I open the details for ISBN "9781234567866"
+      And I add the book to my shelf as "Reading"
+      Then I see "On your shelf: Reading"
+      When I try to confirm deletion of the shelved book
+      Then catalog deletion is blocked without revealing shelf details
+      When I reload the details and confirm removing the book from my shelf
+      Then I see "Not on your shelf."
+      When I try to confirm deletion of the shelved book
+      Then catalog deletion is blocked without revealing shelf details
+      When I refresh the page
+      And I sign out
+      And I sign in as the catalog account "reader1@mylibrary.local"
+      And I open the details for ISBN "9781234567866"
+      Then I see "On your shelf: Want to read"
+      When I confirm removing the book from my shelf
+      Then I see "Not on your shelf."
+      When I sign out
+      And I sign in as the catalog account "librarian@mylibrary.local"
+      And I open the details for ISBN "9781234567866"
+      And I confirm deletion of the book
+      And I open the details for ISBN "9781234567866"
       Then I see that the book was not found

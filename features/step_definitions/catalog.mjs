@@ -227,10 +227,13 @@ When("two accounts add {string} using {string} and {string}", async function (ti
 
 Then("only one addition succeeds", function () { assert.deepEqual(this.addStatuses, [201, 409]); });
 
-Given("the catalog contains {string} with ISBN {string}", async function (title, isbn) {
+async function createCatalogBook(title, isbn) {
   const response = await this.context.request.post(booksPath, { data: bookData(title, isbn) });
   assert.equal(response.status(), 201);
-});
+}
+
+Given("the catalog contains {string} with ISBN {string}", createCatalogBook);
+Given("the catalog contains a new unshelved book {string} with ISBN {string}", createCatalogBook);
 
 Then("I am not offered edit or delete controls", async function () {
   await this.page.getByRole("article").waitFor();

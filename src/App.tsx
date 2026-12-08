@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { pageAccess, type Identity, type Page } from "./page-access.js";
 import { BookDetails, Catalog } from "./catalog.js";
+import { MyLibrary } from "./shelf.js";
 
 const sessionUrl = "/api/session";
 const pages = new Map<string, Page>([
@@ -180,7 +181,9 @@ export function App() {
             ? <Catalog />
             : account && bookIsbn
               ? <BookDetails isbn13={bookIsbn} canCurate={account.role === "librarian"} />
-              : <ProtectedPage page={page} account={account} />}
+              : account && path === "/my-library"
+                ? <MyLibrary />
+                : <ProtectedPage page={page} account={account} />}
     </Shell>
   );
 }
