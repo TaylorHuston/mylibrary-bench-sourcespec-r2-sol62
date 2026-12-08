@@ -33,6 +33,11 @@ A benchmark reset also seeds 12 books. Signed-in users can browse and add books 
 `/catalog`; book detail links use canonical ISBN-13. Librarians can edit and delete
 existing entries, but confirmed deletion is refused while the book is on any personal shelf.
 
+Librarians can add and remove reusable content warnings on book details. Everyone
+signed in can see them and bookmark a catalog view that excludes books carrying
+any selected warning. Warnings are trimmed and deduplicated case-insensitively
+per book.
+
 Set `ISBN_API_BASE_URL` in the app server's environment to use an ISBN provider.
 MyLibrary checks its own catalog first. If the provider is not configured, has no
 match, fails, or times out, users can enter book metadata manually. The browser
@@ -45,6 +50,12 @@ reopen saved books from My Library. A reading entry holds its latest page or
 percentage. Finished entries store a calendar date (the server's local date by
 default), and Did Not Finish requires a stopping point and reason. Removing a
 shelf entry leaves the shared catalog and other accounts' shelves unchanged.
+
+Add or remove private tags on books already on your shelf. My Library can filter
+by tag alongside status and search. A bookmark does not include the tag name or
+share it with another account: an unavailable tag selection shows no matches
+on a nonempty shelf and can be cleared separately. Removing a shelf entry also
+removes that entry's tags.
 
 My Library shows your reading details and personal rating. Its status filter,
 title or author search, and sort can be bookmarked. Recently updated reflects

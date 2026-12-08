@@ -206,3 +206,94 @@ it("scopes annual targets and counts to the session and validates before saving"
   await request(app).get(goal).set("Cookie", cookie).expect(401);
   await request(app).put(goal).set("Cookie", cookie).send({ target: 2 }).expect(401);
 });
+
+it("keeps private tag references and assignments scoped to the active account", async () => {
+  const { agent: owner, cookie } = await signIn(reader);
+  const { agent: staff } = await signIn(librarian, "librarian");
+  const isbn13 = "9781234569303";
+  const path = entry(isbn13);
+  const tags = `${path}/tags`;
+  const index = `${shelf}/tags`;
+  const label = "Personal shortlist";
+  const previous = new Date("2000-01-01T00:00:00Z");
+  await db!.book.create({ data: { isbn13, title: "Tagged Book", authors: "Author", pageCount: 250, publishYear: 2000 } });
+  await owner.post(tags).send({ label }).expect(409);
+  await owner.put(path).send({ status: "reading" }).expect(200);
+  const accountId = (await db!.account.findUniqueOrThrow({ where: { email: reader } })).id;
+  await db!.shelfEntry.update({ where: { accountId_isbn13: { accountId, isbn13 } }, data: { updatedAt: previous } });
+  await owner.post(tags).send({ label: "  " }).expect(400);
+  await owner.post(tags).send({ label: `  ${label}  ` }).expect(204);
+  const [{ id }] = (await owner.get(tags).expect(200).expect("Cache-Control", "no-store")).body;
+  expect(id).toEqual(expect.any(String));
+  const recency = (await owner.get(shelf)).body.find((row: { isbn13: string }) => row.isbn13 === isbn13).updatedAt;
+  expect(Date.parse(recency)).toBeGreaterThan(previous.getTime());
+  await owner.post(tags).send({ label: label.toUpperCase() }).expect(204);
+  await owner.get(index).expect(200, [{ id, label, books: [isbn13] }]);
+  expect((await owner.get(shelf)).body.find((row: { isbn13: string }) => row.isbn13 === isbn13).updatedAt).toBe(recency);
+
+  await staff.put(path).send({ status: "reading" }).expect(200);
+  await staff.get(tags).expect(200, []);
+  await staff.get(index).expect(200, []);
+  await staff.post(tags).send({ label, accountId }).expect(204);
+  const [{ id: staffTag }] = (await staff.get(tags).expect(200)).body;
+  expect(staffTag).not.toBe(id);
+  await staff.delete(`${tags}/${id}`).expect(204);
+  await staff.delete(`${tags}/not-a-tag`).expect(204);
+  await staff.get(tags).expect(200, [{ id: staffTag, label }]);
+  await owner.get(tags).expect(200, [{ id, label }]);
+  for (const url of ["/api/books?q=Tagged+Book", `/api/books/${isbn13}`]) {
+    const response = await staff.get(url).expect(200);
+    expect(response.text).not.toContain(label);
+    expect(response.text).not.toContain(id);
+  }
+
+  await owner.delete("/api/session").expect(204);
+  await request(app).get(index).set("Cookie", cookie).expect(401);
+  await request(app).get(tags).set("Cookie", cookie).expect(401);
+  await request(app).post(tags).send({ label }).expect(401);
+  await request(app).delete(`${tags}/${id}`).expect(401);
+  const { agent: signedBackIn } = await signIn(reader);
+  await signedBackIn.get(tags).expect(200, [{ id, label }]);
+  await signedBackIn.delete(path).expect(204);
+  await signedBackIn.get(index).expect(200, []);
+  await signedBackIn.put(path).send({ status: "reading" }).expect(200);
+  await signedBackIn.get(tags).expect(200, []);
+  await staff.get(tags).expect(200, [{ id: staffTag, label }]);
+});
+
+it("authorizes warning changes, excludes reusable labels before paging, and clears warnings on book deletion", async () => {
+  const { agent: owner } = await signIn(reader);
+  const { agent: staff } = await signIn(librarian, "librarian");
+  const books = ["9781234569310", "9781234569327", "9781234569334", "9781234569341", "9781234569358", "9781234569365", "9781234569372"];
+  const data = books.map((isbn13, index) => ({ isbn13, title: `Filter fixture ${index + 1}`, authors: "Author", pageCount: 200, publishYear: 2000 }));
+  await db!.book.createMany({ data });
+  const book = `/api/books/${books[0]}`;
+  const warnings = (isbn13: string) => `/api/books/${isbn13}/warnings`;
+  const path = warnings(books[0]);
+  await owner.post(path).send({ label: "Storm" }).expect(403);
+  await request(app).get(book).expect(401);
+  await request(app).post(path).send({ label: "Storm" }).expect(401);
+  await request(app).delete(path).send({ label: "Storm" }).expect(401);
+  await staff.post(path).send({ label: "   " }).expect(400);
+  await staff.post(path).send({ label: " Storm " }).expect(204);
+  await staff.post(path).send({ label: "STORM" }).expect(204);
+  await staff.post(warnings(books[1])).send({ label: "storm" }).expect(204);
+  await staff.post(warnings(books[2])).send({ label: "Other warning" }).expect(204);
+  await owner.delete(path).send({ label: "storm" }).expect(403);
+  expect((await owner.get(book).expect(200)).body.warnings).toEqual([{ key: "storm", label: "Storm" }]);
+  const list = "/api/books?q=Filter+fixture";
+  expect((await owner.get(`${list}&page=2`).expect(200)).body).toMatchObject({ page: 2, pageCount: 2 });
+  const excluded = (await owner.get(`${list}&exclude=SToRm&exclude=Other+warning&page=2`).expect(200)).body;
+  expect(excluded).toMatchObject({ page: 1, pageCount: 1, warningOptions: [{ key: "other warning", label: "Other warning" }, { key: "storm", label: "Storm" }] });
+  expect(excluded.books.map((row: { isbn13: string }) => row.isbn13)).toEqual(books.slice(3));
+
+  await owner.put(entry(books[0])).send({ status: "reading" }).expect(200);
+  await staff.delete(book).expect(409);
+  expect((await owner.get(book).expect(200)).body.warnings).toHaveLength(1);
+  await owner.delete(entry(books[0])).expect(204);
+  await staff.delete(book).expect(204);
+  await staff.post(path).send({ label: "Storm" }).expect(404);
+  await owner.post("/api/books").send({ ...data[0], authors: ["Author"], warnings: ["Storm"] }).expect(201);
+  expect((await owner.get(book).expect(200)).body.warnings).toEqual([]);
+  expect((await owner.get(`/api/books/${books[1]}`).expect(200)).body.warnings).toEqual([{ key: "storm", label: "storm" }]);
+});

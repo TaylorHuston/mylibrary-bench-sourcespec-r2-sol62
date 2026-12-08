@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { prisma } from "./db.js";
 import { canonicalIsbn } from "./isbn.js";
+import { labelIdentity } from "./labels.js";
 import type { ReadIdentity } from "./session.js";
 
 const entryFields = { isbn13: true, status: true, position: true, unit: true, completionDate: true, dnfReason: true } as const;
@@ -30,6 +31,10 @@ function completionDate(value: unknown) {
     if (Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value) return value;
   }
   throw new InvalidShelfEntry("Enter a valid completion date.");
+}
+
+function pruneTags(tx: Prisma.TransactionClient, accountId: number) {
+  return tx.personalTag.deleteMany({ where: { accountId, assignments: { none: {} } } });
 }
 
 export function createShelfRouter(readIdentity: ReadIdentity) {
@@ -65,6 +70,15 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
       return { ...entry, title: book.title, authors: book.authors.split("\n"),
         rating: quarterStars == null ? null : quarterStars / 4 };
     }));
+  });
+
+  router.get("/tags", async (_req, res) => {
+    const tags = await prisma.personalTag.findMany({
+      where: { accountId: res.locals.accountId, assignments: { some: {} } },
+      select: { id: true, label: true, assignments: { select: { isbn13: true } } },
+      orderBy: { key: "asc" },
+    });
+    res.json(tags.map(({ id, label, assignments }) => ({ id, label, books: assignments.map(({ isbn13 }) => isbn13) })));
   });
 
   router.param("isbn13", (_req, res, next, isbn13: string) => {
@@ -139,8 +153,57 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
     else res.json(entry);
   });
 
+  router.get("/:isbn13/tags", async (req, res) => {
+    const tags = await prisma.personalTag.findMany({
+      where: { accountId: res.locals.accountId, assignments: { some: { isbn13: req.params.isbn13 } } },
+      select: { id: true, label: true },
+      orderBy: { key: "asc" },
+    });
+    res.json(tags);
+  });
+
+  router.post("/:isbn13/tags", async (req, res) => {
+    const name = labelIdentity(req.body?.label);
+    if (!name) throw new InvalidShelfEntry("Enter a tag name.");
+    const accountId: number = res.locals.accountId;
+    const { isbn13 } = req.params;
+    const saved = await prisma.$transaction(async (tx) => {
+      const entryKey = { accountId, isbn13 };
+      if (!await tx.shelfEntry.findUnique({ where: { accountId_isbn13: entryKey }, select: { isbn13: true } })) return false;
+      const tag = await tx.personalTag.upsert({
+        where: { accountId_key: { accountId, key: name.key } },
+        create: { accountId, ...name }, update: {}, select: { id: true },
+      });
+      const assignment = { ...entryKey, tagId: tag.id };
+      if (!await tx.shelfTag.findUnique({ where: { accountId_isbn13_tagId: assignment } })) {
+        await tx.shelfTag.create({ data: assignment });
+        await tx.shelfEntry.update({ where: { accountId_isbn13: entryKey }, data: { updatedAt: new Date() } });
+      }
+      return true;
+    });
+    if (!saved) res.status(409).json({ error: "Add this book to your shelf before tagging it." });
+    else res.sendStatus(204);
+  });
+
+  router.delete("/:isbn13/tags/:tagId", async (req, res) => {
+    const accountId: number = res.locals.accountId;
+    const { isbn13, tagId } = req.params;
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.shelfTag.deleteMany({ where: { accountId, isbn13, tagId } });
+      if (count) {
+        await tx.shelfEntry.update({ where: { accountId_isbn13: { accountId, isbn13 } }, data: { updatedAt: new Date() } });
+        await pruneTags(tx, accountId);
+      }
+    });
+    res.sendStatus(204);
+  });
+
   router.delete("/:isbn13", async (req, res) => {
-    await prisma.shelfEntry.deleteMany({ where: { accountId: res.locals.accountId, isbn13: req.params.isbn13 } });
+    const accountId: number = res.locals.accountId;
+    await prisma.$transaction(async (tx) => {
+      await tx.shelfEntry.deleteMany({ where: { accountId, isbn13: req.params.isbn13 } });
+      await pruneTags(tx, accountId);
+    });
     res.sendStatus(204);
   });
 

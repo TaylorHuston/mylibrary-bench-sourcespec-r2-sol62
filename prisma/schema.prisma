@@ -15,6 +15,7 @@ model Account {
   shelf        ShelfEntry[]
   contributions Contribution[]
   readingGoals  ReadingGoal[]
+  tags          PersonalTag[]
 }
 
 model Book {
@@ -27,6 +28,7 @@ model Book {
   coverUrl    String?
   shelf       ShelfEntry[]
   contributions Contribution[]
+  warnings    ContentWarning[]
 }
 
 model ShelfEntry {
@@ -40,9 +42,43 @@ model ShelfEntry {
   updatedAt      DateTime?
   account        Account @relation(fields: [accountId], references: [id])
   book           Book    @relation(fields: [isbn13], references: [isbn13], onDelete: Restrict)
+  tags           ShelfTag[]
 
   @@id([accountId, isbn13])
   @@index([isbn13])
+}
+
+model PersonalTag {
+  id          String     @default(uuid())
+  accountId   Int
+  key         String
+  label       String
+  account     Account    @relation(fields: [accountId], references: [id])
+  assignments ShelfTag[]
+
+  @@id([accountId, id])
+  @@unique([accountId, key])
+}
+
+model ShelfTag {
+  accountId Int
+  isbn13    String
+  tagId     String
+  entry     ShelfEntry  @relation(fields: [accountId, isbn13], references: [accountId, isbn13], onDelete: Cascade)
+  tag       PersonalTag @relation(fields: [accountId, tagId], references: [accountId, id], onDelete: Cascade)
+
+  @@id([accountId, isbn13, tagId])
+  @@index([accountId, tagId])
+}
+
+model ContentWarning {
+  isbn13 String
+  key    String
+  label  String
+  book   Book   @relation(fields: [isbn13], references: [isbn13], onDelete: Cascade)
+
+  @@id([isbn13, key])
+  @@index([key])
 }
 
 model ReadingGoal {

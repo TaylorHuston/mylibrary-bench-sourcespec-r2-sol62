@@ -115,3 +115,42 @@ Feature: Personal reading shelf and progress
       Then I see "On your shelf: Did Not Finish"
       And I see "Stopped at: 0%"
       And I see "Reason: Not for me"
+
+  Rule: Tags are private to the owner of a saved shelf entry
+    Either role can use several tags on any saved book and reuse them across
+    their own books. Trim names, reject blanks, and ignore case for duplicates.
+    Status changes keep tags. Removing an entry clears only its assignments.
+    Nobody else, including a librarian, can see or change the owner's tags.
+
+    Scenario: Correcting, reusing, and removing private tags
+      Given I have a fresh reader account "shelf-tags@mylibrary.local"
+      And I am signed in as "shelf-tags@mylibrary.local"
+      And I am using a narrow screen
+      When I open the details for ISBN "9780441172719"
+      Then I see "Not on your shelf."
+      And I cannot tag this book until it is on my shelf
+      When I add the book to my shelf as "Reading"
+      And I submit tag "   " using the keyboard
+      Then I see "Enter a tag name."
+      When I submit tag "  For book club  " using the keyboard
+      Then my private tags on this book are "For book club"
+      When I submit tag "FOR BOOK CLUB" using the keyboard
+      And I submit tag "Reread" using the keyboard
+      And I save progress at "20" "Pages"
+      And I change my shelf status to "Want to read"
+      Then my private tags on this book are "For book club, Reread"
+      And the tag controls fit the screen
+      When I open the details for ISBN "9780140449136"
+      And I add the book to my shelf as "Want to read"
+      And I submit tag "for book club" using the keyboard
+      Then my private tags on this book are "For book club"
+      When I sign out
+      And I sign in as the catalog account "shelf-tags@mylibrary.local"
+      And I open the details for ISBN "9780441172719"
+      And I remove my tag "For book club"
+      Then my private tags on this book are "Reread"
+      When I confirm removing the book from my shelf
+      And I add the book to my shelf as "Want to read"
+      Then my private tags on this book are ""
+      When I open the details for ISBN "9780140449136"
+      Then my private tags on this book are "For book club"

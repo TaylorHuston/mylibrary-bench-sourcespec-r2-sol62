@@ -178,3 +178,46 @@ Feature: Personal Library and Annual Reading Goal
       When I follow the My Library link
       And I view my reading goal for 2024
       Then my reading goal shows "1 of 1 book finished in 2024."
+
+  Rule: A private tag selection combines with search and status without changing sort or goal progress
+    Only the signed-in account's tags are offered. A bookmark restores that
+    account's selection without containing the name. A foreign or unavailable
+    selection reveals no name and shows no matches on a nonempty shelf. It can
+    be cleared without clearing search, status, or sort.
+
+    Scenario: Reopening a private tag bookmark as its owner and another account
+      Given I have a fresh reader account "tag-bookmark@mylibrary.local"
+      And I have a fresh librarian account "tag-bookmark-other@mylibrary.local"
+      And I am signed in as "tag-bookmark@mylibrary.local"
+      When I open the details for ISBN "9780451526342"
+      And I add the book to my shelf as "Reading"
+      And I submit tag "Private shortlist" using the keyboard
+      And I open the details for ISBN "9780451524935"
+      And I add the book to my shelf as "Reading"
+      And I open the details for ISBN "9780441172719"
+      And I mark the book finished with date "2024-01-01"
+      And I submit tag "Private shortlist" using the keyboard
+      And I follow the My Library link
+      And I view my library searching for "Orwell" with status "Reading" and sort "Recently updated"
+      Then my library results are "1984, Animal Farm"
+      When I restrict my library to tag "Private shortlist"
+      Then my library results are "Animal Farm"
+      When I bookmark the library and refresh the page
+      Then the library controls show search "Orwell", status "Reading", and sort "Recently updated"
+      And my library restores tag "Private shortlist" without its name in the bookmark
+      When I view my reading goal for 2024
+      Then my library results are "Animal Farm"
+      And my reading goal shows "1 book finished in 2024. Set a target for this year."
+      When I sign out
+      And I return using the library bookmark
+      Then I am taken to Sign in without seeing My Library
+      When I sign in as the catalog account "tag-bookmark-other@mylibrary.local"
+      And I open the details for ISBN "9780451526342"
+      And I add the book to my shelf as "Reading"
+      Then my private tags on this book are ""
+      When I return using the library bookmark
+      Then my library shows no matches
+      And my library does not disclose tag "Private shortlist"
+      When I clear just the library tag filter
+      Then my library results are "Animal Farm"
+      And the library still has search "Orwell", status "Reading", and sort "Recently updated"

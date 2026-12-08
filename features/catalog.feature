@@ -221,3 +221,62 @@ Feature: Shared book catalog
       And I confirm deletion of the book
       And I open the details for ISBN "9781234567866"
       Then I see that the book was not found
+
+  Rule: Shared warnings are visible after sign-in and curated only by librarians
+    Librarians can add freeform reusable labels and remove individual warnings
+    from any catalog book. Trim surrounding whitespace, reject blanks, and
+    treat case variants as the same warning on a book. Warnings are independent
+    of the viewer's shelf and do not prevent deletion of an unshelved book.
+
+    Scenario: A librarian curates warnings and a reader sees them without edit access
+      Given I am signed in as "librarian@mylibrary.local"
+      And the catalog contains "A Book with Warning Labels" with ISBN "9781234569389"
+      When I open the details for ISBN "9781234569389"
+      And I add content warning "   "
+      Then I see "Enter a content warning."
+      When I add content warning "  Animal harm  "
+      And I add content warning "ANIMAL HARM"
+      And I add content warning "Grief"
+      Then the book's content warnings are "Animal harm, Grief"
+      When I remove content warning "Grief"
+      Then the book's content warnings are "Animal harm"
+      When I sign out
+      And I sign in as the catalog account "reader2@mylibrary.local"
+      And I open the details for ISBN "9781234569389"
+      Then the book's content warnings are "Animal harm"
+      And I cannot curate content warnings
+
+  Rule: Warning exclusions apply with search and sort before pagination
+    Exclude a book carrying any selected warning. A fresh catalog excludes
+    nothing. A bookmarked view restores its warning selections along with
+    search, sort, and page. Clearing warning exclusions retains search and sort.
+
+    Scenario: Reopening a warning-filtered catalog page
+      Given I am signed in as "librarian@mylibrary.local"
+      And the warning trial books are in the catalog:
+        | title           | ISBN          | warning         |
+        | Warning Trial A | 9781234569303 | Animal harm     |
+        | Warning Trial B | 9781234569310 |                 |
+        | Warning Trial C | 9781234569327 |                 |
+        | Warning Trial D | 9781234569334 |                 |
+        | Warning Trial E | 9781234569341 |                 |
+        | Warning Trial F | 9781234569358 |                 |
+        | Warning Trial G | 9781234569365 |                 |
+        | Warning Trial H | 9781234569372 | Medical trauma  |
+      When I sign out
+      And I sign in as the catalog account "reader2@mylibrary.local"
+      And I am viewing the catalog on a narrow screen
+      And I search for "Warning Trial" and sort by "Title (Z–A)"
+      Then the first catalog result is "Warning Trial H"
+      When I exclude content warnings "Animal harm, Medical trauma"
+      Then the catalog results are "Warning Trial G, Warning Trial F, Warning Trial E, Warning Trial D, Warning Trial C"
+      And the catalog search and results fit the screen
+      When I move to the next catalog page and bookmark the view
+      Then the catalog results are "Warning Trial B"
+      When I refresh the page
+      Then the catalog restores that view on page 2 with search "Warning Trial" and sort "Title (Z–A)"
+      And the catalog still excludes warnings "Animal harm, Medical trauma"
+      When I return to the catalog using the bookmark from another page
+      Then the catalog results are "Warning Trial B"
+      When I clear the catalog warning exclusions
+      Then the catalog results are "Warning Trial H, Warning Trial G, Warning Trial F, Warning Trial E, Warning Trial D"

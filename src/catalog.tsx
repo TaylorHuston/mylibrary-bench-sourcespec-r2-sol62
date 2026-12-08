@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { errorMessage, json, request, RequestError, useResource } from "./api.js";
 import { BookShelf } from "./shelf.js";
+import { LabelEditor } from "./labels.js";
 import { CommunityReviews, RatingSummary, type Contribution, type RatingSummaryData, type WrittenReview } from "./reviews.js";
 
 type Book = {
@@ -13,8 +14,9 @@ type Book = {
   coverUrl: string | null;
 };
 type RatedBook = Book & { ratingSummary: RatingSummaryData };
-type DetailedBook = RatedBook & { myContribution: Contribution | null; reviews: WrittenReview[] };
-type CatalogResult = { books: RatedBook[]; page: number; pageCount: number };
+type Warning = { key: string; label: string };
+type DetailedBook = RatedBook & { myContribution: Contribution | null; reviews: WrittenReview[]; warnings: Warning[] };
+type CatalogResult = { books: RatedBook[]; page: number; pageCount: number; warningOptions: Warning[] };
 type LookupResult =
   | { kind: "existing" | "found"; book: Book }
   | { kind: "manual"; isbn13: string; message: string };
@@ -37,8 +39,14 @@ export function Catalog() {
   const result = useResource<CatalogResult>(`${api}${window.location.search}`);
   const [adding, setAdding] = useState(false);
 
-  function pageLink(page: number) {
-    return `/catalog?${new URLSearchParams({ q: query, sort, page: String(page) })}`;
+  const excluded = new Set(params.getAll("exclude").map((value) => value.trim().toLowerCase()).filter(Boolean));
+  const warningOptions = result && "data" in result ? result.data.warningOptions : [];
+
+  function catalogLink(q: string, exclusions: Iterable<string>, page?: number) {
+    const next = new URLSearchParams({ q, sort });
+    for (const key of exclusions) next.append("exclude", key);
+    if (page !== undefined) next.set("page", String(page));
+    return `/catalog?${next}`;
   }
 
   return <>
@@ -55,8 +63,15 @@ export function Catalog() {
           {sorts.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
+      {warningOptions.length > 0 && <fieldset className="warning-filters">
+        <legend>Exclude content warnings</legend>
+        {warningOptions.map(({ key, label }) => <label key={key}>
+          <input type="checkbox" name="exclude" value={key} defaultChecked={excluded.has(key)} /> {label}
+        </label>)}
+      </fieldset>}
       <button type="submit">Apply</button>
-      {query && <a href={`/catalog?${new URLSearchParams({ sort })}`}>Clear search</a>}
+      {query && <a href={catalogLink("", excluded)}>Clear search</a>}
+      {excluded.size > 0 && <a href={catalogLink(query, [])}>Clear warning exclusions</a>}
     </form>
     {!result ? <p role="status">Loading catalog…</p>
       : "error" in result ? <p role="alert">{errorMessage(result.error)}</p>
@@ -67,9 +82,9 @@ export function Catalog() {
               <RatingSummary summary={book.ratingSummary} />
             </li>)}</ul>
           {result.data.pageCount > 1 && <nav className="pagination" aria-label="Catalog pages">
-            {result.data.page > 1 && <a href={pageLink(result.data.page - 1)}>Previous page</a>}
+            {result.data.page > 1 && <a href={catalogLink(query, excluded, result.data.page - 1)}>Previous page</a>}
             <span>Page {result.data.page} of {result.data.pageCount}</span>
-            {result.data.page < result.data.pageCount && <a href={pageLink(result.data.page + 1)}>Next page</a>}
+            {result.data.page < result.data.pageCount && <a href={catalogLink(query, excluded, result.data.page + 1)}>Next page</a>}
           </nav>}
         </>}
   </>;
@@ -199,6 +214,11 @@ export function BookDetails({ isbn13, canCurate }: { isbn13: string; canCurate: 
     </>;
   }
   const { data: book } = result;
+  async function changeWarning(label: string, method: "POST" | "DELETE") {
+    await request(`${bookApi(isbn13)}/warnings`, json(method, { label }));
+    refreshDetails();
+  }
+
   return <article className="book-details">
     <h1>{book.title}</h1>
     {book.coverUrl && <img className="book-cover" alt={`Cover of ${book.title}`} src={book.coverUrl} />}
@@ -209,6 +229,13 @@ export function BookDetails({ isbn13, canCurate }: { isbn13: string; canCurate: 
       <dt>Publication year</dt><dd>{book.publishYear}</dd>
       {book.description && <><dt>Description</dt><dd>{book.description}</dd></>}
     </dl>
+    <section aria-labelledby="content-warnings-title">
+      <h2 id="content-warnings-title">Content warnings</h2>
+      {!book.warnings.length && <p>No content warnings listed.</p>}
+      {canCurate ? <LabelEditor field="Content warning" labels={book.warnings.map(({ key, label }) => ({ id: key, label }))}
+        onAdd={(label) => changeWarning(label, "POST")} onRemove={(key) => changeWarning(key, "DELETE")} />
+        : book.warnings.length > 0 && <ul>{book.warnings.map(({ key, label }) => <li key={key}>{label}</li>)}</ul>}
+    </section>
     <RatingSummary summary={book.ratingSummary} />
     <BookShelf isbn13={book.isbn13} pageCount={book.pageCount} onEligibilityChange={refreshDetails} />
     <CommunityReviews isbn13={book.isbn13} reviews={book.reviews} mine={book.myContribution} onChange={refreshDetails} />
@@ -220,7 +247,7 @@ export function BookDetails({ isbn13, canCurate }: { isbn13: string; canCurate: 
       {editing && <BookForm isbn13={isbn13} initial={book} editing onCancel={() => setEditing(false)} />}
       <dialog ref={dialog} aria-labelledby="delete-title" onCancel={(event) => { if (deleting) event.preventDefault(); }}>
         <h2 id="delete-title">Delete book?</h2>
-        <p>Remove {book.title} from the shared catalog? This also removes its ratings and reviews.</p>
+        <p>Remove {book.title} from the shared catalog? This also removes its content warnings, ratings, and reviews.</p>
         <div className="actions">
           <button disabled={deleting} onClick={() => dialog.current?.close()}>Cancel</button>
           <button disabled={deleting} onClick={() => void deleteBook()}>Confirm deletion</button>

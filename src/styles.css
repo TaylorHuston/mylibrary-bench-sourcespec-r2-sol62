@@ -95,6 +95,29 @@ button {
   width: 100%;
 }
 
+.catalog-sort select {
+  max-width: 100%;
+}
+
+.warning-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.warning-filters label {
+  display: inline-flex;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+
+.warning-filters input {
+  width: auto;
+  flex: none;
+}
+
 textarea,
 select {
   font: inherit;

@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { errorMessage, json, request, useResource } from "./api.js";
 import { AnnualReadingGoal } from "./reading-goal.js";
+import { LabelEditor, type Label } from "./labels.js";
 
 const statusLabels = {
   "want-to-read": "Want to read",
@@ -35,9 +36,11 @@ const librarySorts = {
   rating: "Personal rating (highest first)",
 } as const;
 
-function libraryRows(entries: LibraryEntry[], status: string, query: string, sort: keyof typeof librarySorts) {
+function libraryRows(entries: LibraryEntry[], status: string, query: string, sort: keyof typeof librarySorts,
+  taggedBooks: Set<string> | null) {
   const search = query.trim().toLowerCase();
   return entries.filter((entry) =>
+    (!taggedBooks || taggedBooks.has(entry.isbn13)) &&
     (!status || entry.status === status) &&
     (!search || [entry.title, ...entry.authors].some((value) => value.toLowerCase().includes(search))))
     .sort((a, b) => {
@@ -76,9 +79,18 @@ export function MyLibrary() {
     ? requestedSort as keyof typeof librarySorts : "title";
   const yearParam = params.get("year");
   const year = yearParam && /^\d{1,4}$/.test(yearParam) && Number(yearParam) > 0 ? yearParam : null;
+  const requestedTag = params.get("tag") ?? "";
   const clearParams = new URLSearchParams({ sort, ...(year ? { year } : {}) });
   const result = useResource<LibraryEntry[]>(shelfApi);
-  const entries = result && "data" in result ? libraryRows(result.data, status, query, sort) : [];
+  const tagsResult = useResource<Array<Label & { books: string[] }>>(`${shelfApi}/tags`);
+  const tags = tagsResult && "data" in tagsResult ? tagsResult.data : null;
+  const ownTag = tags?.find(({ id }) => id === requestedTag);
+  const tag = ownTag?.id ?? (requestedTag ? "unavailable" : "");
+  const taggedBooks = requestedTag ? new Set(ownTag?.books) : null;
+  const clearTag = new URLSearchParams(clearParams);
+  if (query) clearTag.set("q", query);
+  if (status) clearTag.set("status", status);
+  const entries = result && "data" in result ? libraryRows(result.data, status, query, sort, taggedBooks) : [];
 
   return <>
     <h1>My Library</h1>
@@ -98,17 +110,27 @@ export function MyLibrary() {
           {Object.entries(librarySorts).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
-      <button type="submit">Apply</button>
+      {tags && <div className="catalog-sort">
+        <label htmlFor="library-tag">Tag</label>
+        <select id="library-tag" name="tag" defaultValue={tag}>
+          <option value="">All tags</option>
+          {tag === "unavailable" && <option value="unavailable">Unavailable tag</option>}
+          {tags.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </div>}
+      <button type="submit" disabled={!tags}>Apply</button>
+      {requestedTag && <a href={`/my-library?${clearTag}`}>Clear tag filter</a>}
       {(status || query) && <a href={`/my-library?${clearParams}`}>Clear filters</a>}
     </form>
-    {!result ? <p role="status">Loading your shelf…</p>
+    {!result || !tagsResult ? <p role="status">Loading your shelf…</p>
       : "error" in result ? <p role="alert">{errorMessage(result.error)}</p>
-        : result.data.length === 0 ? <p>Your shelf is empty.</p>
-          : entries.length === 0 ? <p>No books match your library filters.</p>
-            : <ul className="book-list personal-library" aria-label="Your shelf">
-              {entries.map((entry) => <LibraryRow key={entry.isbn13} entry={entry} />)}
-            </ul>}
-    <AnnualReadingGoal year={year} filters={{ q: query, status, sort }} />
+        : "error" in tagsResult ? <p role="alert">{errorMessage(tagsResult.error)}</p>
+          : result.data.length === 0 ? <p>Your shelf is empty.</p>
+            : entries.length === 0 ? <p>No books match your library filters.</p>
+              : <ul className="book-list personal-library" aria-label="Your shelf">
+                {entries.map((entry) => <LibraryRow key={entry.isbn13} entry={entry} />)}
+              </ul>}
+    {tagsResult && <AnnualReadingGoal year={year} filters={{ q: query, status, sort, ...(tag ? { tag } : {}) }} />}
   </>;
 }
 
@@ -136,6 +158,24 @@ function PositionFields({ entry, stopping, pageCount }: { entry: Entry | null; s
 function positionText(entry: Entry) {
   if (entry.position === null) return null;
   return entry.unit === "percent" ? `${entry.position}%` : `${entry.position} pages`;
+}
+
+function ShelfTagEditor({ path }: { path: string }) {
+  const [revision, setRevision] = useState(0);
+  const result = useResource<Label[]>(path, revision);
+  async function mutate(url: string, options: RequestInit) {
+    await request(url, options);
+    setRevision((value) => value + 1);
+  }
+
+  return <section aria-labelledby="shelf-tags-title">
+    <h3 id="shelf-tags-title">Your private tags</h3>
+    {!result ? <p role="status">Loading your tags…</p>
+      : "error" in result ? <p role="alert">{errorMessage(result.error)}</p>
+        : <LabelEditor field="Tag" labels={result.data}
+          onAdd={(label) => mutate(path, json("POST", { label }))}
+          onRemove={(id) => mutate(`${path}/${encodeURIComponent(id)}`, { method: "DELETE" })} />}
+  </section>;
 }
 
 function ShelfEditor({ path, initial, pageCount, onEligibilityChange }: {
@@ -217,13 +257,14 @@ function ShelfEditor({ path, initial, pageCount, onEligibilityChange }: {
       <button disabled={!!pending}>Save progress</button>
       {error?.form === "progress" && <p role="alert">{error.message}</p>}
     </form>}
+    {entry && <ShelfTagEditor path={`${path}/tags`} />}
     {entry && <button type="button" disabled={!!pending} onClick={() => {
       setError(null);
       dialog.current?.showModal();
     }}>Remove from my shelf</button>}
     <dialog ref={dialog} aria-labelledby="remove-shelf-title" onCancel={(event) => { if (pending) event.preventDefault(); }}>
       <h3 id="remove-shelf-title">Remove from your shelf?</h3>
-      <p>This removes your saved reading data for this book, not the catalog book.</p>
+      <p>This removes your saved reading data and private tags for this book, not the catalog book.</p>
       <div className="actions">
         <button disabled={!!pending} onClick={() => dialog.current?.close()}>Cancel</button>
         <button disabled={!!pending} onClick={() => void save("remove", { method: "DELETE" })}>Confirm shelf removal</button>

@@ -2,6 +2,7 @@ import { Prisma, type Book } from "@prisma/client";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { prisma } from "./db.js";
 import { canonicalIsbn } from "./isbn.js";
+import { labelIdentity } from "./labels.js";
 import { ratingInputs, ratingSummary } from "./reviews.js";
 import type { ReadIdentity } from "./session.js";
 
@@ -80,6 +81,7 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
       return;
     }
     res.locals.accountId = identity.id;
+    res.locals.role = identity.role;
     next();
   });
 
@@ -92,6 +94,10 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
       ? { OR: [{ title: { contains: q } }, { authors: { contains: q } },
           ...(/^\d+$/.test(isbn) ? [{ isbn13: { contains: isbn } }] : [])] }
       : {};
+    const rawExclusions = Array.isArray(req.query.exclude) ? req.query.exclude : [req.query.exclude];
+    const exclusions = rawExclusions.flatMap((value) => labelIdentity(value)?.key ?? []);
+    if (exclusions.length) where.warnings = { none: { key: { in: exclusions } } };
+
     const requested = Number(text(req.query.page));
     const count = await prisma.book.count({ where });
     const pageCount = Math.max(1, Math.ceil(count / pageSize));
@@ -105,6 +111,9 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
         ...bookView(book), ratingSummary: ratingSummary(contributions, shelf),
       })),
       page, pageCount,
+      warningOptions: await prisma.contentWarning.findMany({
+        distinct: ["key"], orderBy: [{ key: "asc" }, { isbn13: "asc" }], select: { key: true, label: true },
+      }),
     });
   });
 
@@ -143,6 +152,7 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
       where: { isbn13: recordKey(req) },
       include: {
         shelf: ratingInputs.shelf,
+        warnings: { orderBy: { key: "asc" }, select: { key: true, label: true } },
         contributions: {
           orderBy: { accountId: "asc" },
           select: { ...ratingInputs.contributions.select, reviewText: true, account: { select: { email: true } } },
@@ -153,16 +163,43 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
       res.status(404).json({ error: "Book not found." });
       return;
     }
-    const { contributions, shelf, ...book } = found;
+    const { contributions, shelf, warnings, ...book } = found;
     const own = contributions.find(({ accountId }) => accountId === res.locals.accountId);
     const stars = (quarterStars: number | null) => quarterStars === null ? null : quarterStars / 4;
     res.json({
       ...bookView(book),
+      warnings,
       ratingSummary: ratingSummary(contributions, shelf),
       myContribution: own ? { rating: stars(own.quarterStars), reviewText: own.reviewText } : null,
       reviews: contributions.flatMap(({ quarterStars, reviewText, account }) =>
         reviewText ? [{ rating: stars(quarterStars), reviewText, reviewerEmail: account.email }] : []),
     });
+  });
+
+  router.post("/:isbn13/warnings", async (req, res) => {
+    if (res.locals.role !== "librarian") {
+      res.status(403).json({ error: "Access denied." });
+      return;
+    }
+    const name = labelIdentity(req.body?.label);
+    if (!name) throw new InvalidMetadata("Enter a content warning.");
+    const isbn13 = recordKey(req);
+    try {
+      await prisma.contentWarning.upsert({
+        where: { isbn13_key: { isbn13, key: name.key } }, create: { isbn13, ...name }, update: {},
+      });
+      res.sendStatus(204);
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2003") throw error;
+      res.status(404).json({ error: "Book not found." });
+    }
+  });
+
+  router.delete("/:isbn13/warnings", async (req, res) => {
+    const name = labelIdentity(req.body?.label);
+    if (!name) throw new InvalidMetadata("Enter a content warning.");
+    await prisma.contentWarning.deleteMany({ where: { isbn13: recordKey(req), key: name.key } });
+    res.sendStatus(204);
   });
 
   router.patch("/:isbn13", async (req, res) => {
