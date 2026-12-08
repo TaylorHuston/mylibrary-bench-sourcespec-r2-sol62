@@ -5,10 +5,12 @@ import { prisma } from "./db.js";
 import { canonicalIsbn } from "./isbn.js";
 import { labelIdentity } from "./labels.js";
 import type { ReadIdentity } from "./session.js";
+import { localCalendarDate } from "./calendar.js";
 
 const readFields = { status: true, position: true, unit: true, completionDate: true, dnfReason: true } as const;
 const entryFields = { isbn13: true, ...readFields } as const;
-const currentFields = { ...readFields, currentReadId: true } as const;
+const storedReadFields = { ...readFields, stoppedDate: true } as const;
+const currentFields = { ...storedReadFields, currentReadId: true } as const;
 type ShelfKey = { accountId: number; isbn13: string };
 
 function readId(key: ShelfKey, storedId: string | null) {
@@ -30,11 +32,7 @@ function readingPosition(input: Record<string, unknown>, pageCount: number) {
 }
 
 function completionDate(value: unknown) {
-  if (value === undefined || value === "") {
-    const now = new Date();
-    return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part, index) =>
-      String(part).padStart(index === 0 ? 4 : 2, "0")).join("-");
-  }
+  if (value === undefined || value === "") return localCalendarDate();
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith("0000")) {
     const date = new Date(value + "T00:00:00Z");
     if (Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value) return value;
@@ -56,6 +54,20 @@ function statusFields(input: Record<string, unknown>, pageCount: number) {
   }
   return { status, completionDate: status === "finished" ? completionDate(input.completionDate) : null,
     dnfReason, ...stopping, updatedAt: new Date() };
+}
+
+type StoredRead = Prisma.ShelfEntryGetPayload<{ select: typeof currentFields }>;
+
+async function appendRead(tx: Prisma.TransactionClient, key: ShelfKey, current: StoredRead,
+  fields: ReturnType<typeof statusFields>) {
+  const { currentReadId, ...previous } = current;
+  if (previous.status !== "want-to-read") {
+    await tx.previousRead.create({ data: { ...key, ...previous, readId: readId(key, currentReadId) } });
+  }
+  return tx.shelfEntry.update({ where: { accountId_isbn13: key }, select: entryFields,
+    data: { position: null, unit: null, ...fields, currentReadId: randomUUID(),
+      stoppedDate: fields.status === "dnf" ? localCalendarDate(fields.updatedAt) : null },
+  });
 }
 
 function pruneTags(tx: Prisma.TransactionClient, accountId: number) {
@@ -134,11 +146,19 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
     const fields = statusFields(req.body ?? {}, book.pageCount);
     const newReadId = randomUUID();
     try {
-      const entry = await prisma.shelfEntry.upsert({
-        where: { accountId_isbn13: { accountId, isbn13 } },
-        create: { accountId, isbn13, ...fields, currentReadId: newReadId },
-        update: { ...fields, ...(fields.status === "want-to-read" ? { currentReadId: newReadId } : {}) },
-        select: entryFields,
+      const entry = await prisma.$transaction(async (tx) => {
+        const where = { accountId_isbn13: { accountId, isbn13 } };
+        const current = fields.status === "dnf" ? await tx.shelfEntry.findUnique({
+          where, select: { status: true, stoppedDate: true },
+        }) : null;
+        const stoppedDate = fields.status !== "dnf" ? null
+          : current?.status === "dnf" ? current.stoppedDate : localCalendarDate(fields.updatedAt);
+        return tx.shelfEntry.upsert({
+          where,
+          create: { accountId, isbn13, ...fields, stoppedDate, currentReadId: newReadId },
+          update: { ...fields, stoppedDate, ...(fields.status === "want-to-read" ? { currentReadId: newReadId } : {}) },
+          select: entryFields,
+        });
       });
       res.json(entry);
     } catch (error) {
@@ -169,7 +189,7 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
     const key: ShelfKey = { accountId: res.locals.accountId, isbn13: req.params.isbn13 };
     const entry = await prisma.shelfEntry.findUnique({
       where: { accountId_isbn13: key },
-      select: { ...currentFields, previousReads: {
+      select: { ...readFields, currentReadId: true, previousReads: {
         select: { ...readFields, readId: true }, orderBy: { order: "desc" },
       } },
     });
@@ -199,15 +219,20 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
       if (!current || (current.status !== "finished" && !await tx.previousRead.findFirst({
         where: { ...key, status: "finished" }, select: { order: true },
       }))) return null;
-      const { currentReadId, ...previous } = current;
-      if (previous.status !== "want-to-read") {
-        await tx.previousRead.create({ data: { ...key, ...previous, readId: readId(key, currentReadId) } });
-      }
-      return tx.shelfEntry.update({ where, select: entryFields,
-        data: { position: null, unit: null, ...fields, currentReadId: randomUUID() },
-      });
+      return appendRead(tx, key, current, fields);
     });
     if (!entry) res.status(409).json({ error: "Finish this book before starting a re-read." });
+    else res.status(201).json(entry);
+  });
+
+  router.post("/:isbn13/reads/:readId/restart", async (req, res) => {
+    const key: ShelfKey = { accountId: res.locals.accountId, isbn13: req.params.isbn13 };
+    const entry = await prisma.$transaction(async (tx) => {
+      const current = await tx.shelfEntry.findUnique({ where: { accountId_isbn13: key }, select: currentFields });
+      if (current?.status !== "dnf" || readId(key, current.currentReadId) !== req.params.readId) return null;
+      return appendRead(tx, key, current, { status: "reading", completionDate: null, dnfReason: null, updatedAt: new Date() });
+    });
+    if (!entry) res.status(409).json({ error: "This read is no longer your current Did Not Finish read. Refresh and try again." });
     else res.status(201).json(entry);
   });
 
@@ -225,7 +250,7 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
         return tx.shelfEntry.update({ where, data: { updatedAt }, select: entryFields });
       }
       const latest = await tx.previousRead.findFirst({
-        where: key, orderBy: { order: "desc" }, select: { ...readFields, readId: true, order: true },
+        where: key, orderBy: { order: "desc" }, select: { ...storedReadFields, readId: true, order: true },
       });
       if (latest) {
         const { readId: currentReadId, order, ...fields } = latest;
@@ -234,7 +259,7 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
       }
       return tx.shelfEntry.update({ where, select: entryFields, data: {
         status: "want-to-read", currentReadId: randomUUID(), position: null, unit: null,
-        completionDate: null, dnfReason: null, updatedAt,
+        completionDate: null, dnfReason: null, stoppedDate: null, updatedAt,
       } });
     });
     if (!entry) res.status(404).json({ error: "Read session not found." });

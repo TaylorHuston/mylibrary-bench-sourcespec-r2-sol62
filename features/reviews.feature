@@ -83,15 +83,18 @@ Feature: Quarter-star ratings and community reviews
       And the rating and review controls fit the screen
 
   Rule: Average and count include only eligible ratings
-    A current Did Not Finish status excludes that account's rating from both
-    the arithmetic mean and the count only if the account has no retained
-    finish for the same book. A retained finish keeps the rating eligible
-    after a Did Not Finish re-read, but never adds a second rating. Leaving
-    Did Not Finish or removing the shelf entry restores eligibility unless
-    moderation has hidden the review. Reading status alone does not hide written
-    reviews. A hidden review is absent from the community list and its rating
-    does not count. Text-only reviews have no rating to count. Other accounts
-    cannot see private reading history or individual exclusions.
+    The same rules apply to the mean and count on book details and in the
+    catalog. Without a retained finish, a rating is excluded while the
+    current read is Did Not Finish, or while it is Reading with an earlier
+    Did Not Finish read still in history. Progress alone does not end that
+    exclusion; a finish does. Correcting the only Did Not Finish read to
+    Reading without keeping an abandoned attempt does not exclude the rating.
+    Removing the shelf entry also clears any reading-based exclusion.
+    A retained finish keeps one rating eligible, never an extra rating.
+    These rules do not hide the written review. A review hidden by moderation
+    stays absent and its rating is excluded even after a finish. Text-only
+    reviews have no rating to count. Other accounts cannot see private
+    reading history or individual exclusions.
 
     Scenario: A written review can be saved without rating the book
       Given I am signed in as "reader1@mylibrary.local"

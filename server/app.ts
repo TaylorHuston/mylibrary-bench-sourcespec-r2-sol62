@@ -9,6 +9,7 @@ import { createShelfRouter } from "./shelf.js";
 import { createReviewRouter } from "./reviews.js";
 import { createModerationRouter } from "./moderation.js";
 import { createReadingGoalRouter } from "./reading-goal.js";
+import { createReadingStatsRouter } from "./reading-stats.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const clientDistDir = path.resolve(currentDir, "..", "client");
@@ -33,6 +34,7 @@ export function createApp(): Express {
   app.use("/api/reviews", createReviewRouter(session.readIdentity));
   app.use("/api/moderation", createModerationRouter(session.readIdentity));
   app.use("/api/reading-goal", createReadingGoalRouter(session.readIdentity));
+  app.use("/api/reading-stats", createReadingStatsRouter(session.readIdentity));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found." });
   });

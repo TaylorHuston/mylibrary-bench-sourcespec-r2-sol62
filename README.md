@@ -51,7 +51,8 @@ Reading saves a page or percentage, Finished saves a calendar date (the server's
 local date by default), and Did Not Finish requires a stopping point and reason.
 
 After logging a finish, use **Start Re-Read** to log another read without replacing
-older ones. Book details show your private read history, including the current
+older ones. After a Did Not Finish read, use **Start Reading Again** to start
+fresh without losing the saved stopping point or reason. Book details show your private read history, including the current
 session. Removing one session leaves the rest, tags, and your contribution intact.
 Removing the current session makes the most recently logged remaining session
 current, or returns the book to Want to read. Removing the whole shelf entry
@@ -77,16 +78,31 @@ Finished session with a completion date in that year counts, including multiple
 finishes of the same book, regardless of which books the library filters show.
 Correcting or removing one completed session takes only that finish out of the count.
 
+### Yearly Reading Stats
+
+Open **Reading Stats** from My Library to see your own finished books, pages,
+and average personal rating for a bookmarkable calendar year. Repeat finishes
+each count toward books and pages, but each rated book counts once toward the
+average. Stats use current catalog page counts and your current personal
+ratings, even if a rating is hidden from the community.
+
+Did Not Finish attempts are counted separately by stop year. Page positions
+count as saved; percentages are converted to rounded pages using the current
+catalog page count. Undated attempts stay in private read history and are
+not assigned to a year.
+
 ## Community ratings and reviews
 
 Either signed-in role can rate a book from 0.25 to 5.00 in quarter-star steps,
 write a review without a rating, or do both on its detail page. Each account can
 edit or delete only its own contribution. Book details show full written reviews
 with the reviewers’ sign-in emails; catalog results show only the average and
-count. Text-only reviews do not affect either number. A current Did Not Finish
-read excludes that account's rating only if the account has no retained finish for
-that book. Written reviews remain visible. Librarian deletion of an unshelved book
-removes its ratings and reviews as well.
+count. Text-only reviews do not affect either number. With no retained finish,
+a rating stays out of both public summaries while the book is Did Not Finish
+or while a new attempt is Reading with an earlier Did Not Finish in history.
+Finishing the new attempt makes the rating eligible unless moderation hid it.
+This reading rule does not hide the written review. Librarian deletion of an
+unshelved book removes its ratings and reviews as well.
 
 ### Review moderation
 

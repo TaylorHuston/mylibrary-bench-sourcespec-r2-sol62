@@ -7,7 +7,13 @@ import type { ReadIdentity } from "./session.js";
 
 export const ratingInputs = {
   shelf: {
-    where: { status: "dnf", previousReads: { none: { status: "finished" } } },
+    where: {
+      previousReads: { none: { status: "finished" } },
+      OR: [
+        { status: "dnf" },
+        { status: "reading", previousReads: { some: { status: "dnf" } } },
+      ],
+    },
     select: { accountId: true },
   },
   contributions: { select: { accountId: true, quarterStars: true, hideReason: true } },

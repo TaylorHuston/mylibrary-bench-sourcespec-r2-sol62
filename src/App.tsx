@@ -3,11 +3,13 @@ import { pageAccess, type Identity, type Page } from "./page-access.js";
 import { BookDetails, Catalog } from "./catalog.js";
 import { MyLibrary } from "./shelf.js";
 import { Moderation } from "./moderation.js";
+import { ReadingStats } from "./reading-stats.js";
 
 const sessionUrl = "/api/session";
 const pages = new Map<string, Page>([
   ["/catalog", { title: "Catalog" }],
   ["/my-library", { title: "My Library" }],
+  ["/my-library/stats", { title: "Reading Stats" }],
   ["/moderation", { title: "Moderation", roles: ["librarian"] }],
 ]);
 
@@ -185,11 +187,13 @@ export function App() {
             ? <Catalog />
             : account && bookIsbn
               ? <BookDetails isbn13={bookIsbn} canCurate={account.role === "librarian"} />
-              : account && path === "/my-library"
-                ? <MyLibrary />
-                : path === "/moderation" && pageAccess(page, account) === "allowed"
-                  ? <Moderation />
-                  : <ProtectedPage page={page} account={account} />}
+              : account && path === "/my-library/stats"
+                ? <ReadingStats />
+                : account && path === "/my-library"
+                  ? <MyLibrary />
+                  : path === "/moderation" && pageAccess(page, account) === "allowed"
+                    ? <Moderation />
+                    : <ProtectedPage page={page} account={account} />}
     </Shell>
   );
 }

@@ -86,8 +86,10 @@ Feature: Personal reading shelf and progress
     read's completion date and goal credit. Changing to Want to read leaves no
     current read. Did Not Finish accepts zero as a stopping point and requires a
     non-empty reason. Failed validation retains entered values and does not
-    change status. Changing or removing a shelf entry does not change the
-    rating or review itself.
+    change status. A new Did Not Finish read records the current calendar date
+    for yearly stats. Corrections to its stopping point or reason keep that date
+    (or keep a legacy read undated). Changing or removing a shelf entry does not
+    change the rating or review itself.
 
     Scenario: Using an explicit completion date, reopening, and finishing today
       Given I am signed in as "reader2@mylibrary.local"
@@ -160,8 +162,11 @@ Feature: Personal reading shelf and progress
 
   Rule: A re-read is a separate private session
     After at least one saved finish, the owner can start a re-read as Reading
-    or log it as Finished or Did Not Finish. It becomes current without
-    overwriting earlier reads. It starts with no inherited progress or date.
+    or log it as Finished or Did Not Finish. The owner of a current Did Not
+    Finish read can also choose Start Reading Again without any prior finish.
+    This starts a new Reading session, not a correction. A new session becomes
+    current without overwriting earlier reads and inherits no progress, dates,
+    or stopping reason.
     Book details show only the signed-in owner's history and private details.
     Invalid input creates no session and leaves prior reads and status intact.
 
@@ -220,7 +225,8 @@ Feature: Personal reading shelf and progress
     sessions. Removing the current read promotes the most recently started or
     logged remaining read, regardless of completion date, or returns the
     entry to Want to read if none remain. Tags and the contribution are not
-    removed by deleting a session.
+    removed by deleting a session. Removal takes only that read out of yearly
+    statistics; removing the whole shelf entry takes out all of its reads.
 
     Scenario: Removing the current read falls back by log order, not completion date
       Given I have a fresh reader account "reread-fallback@mylibrary.local"

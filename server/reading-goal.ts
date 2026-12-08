@@ -1,16 +1,11 @@
 import { Router } from "express";
 import { prisma } from "./db.js";
 import type { ReadIdentity } from "./session.js";
-
-function calendarYear(value: unknown) {
-  if (typeof value !== "string" || !/^\d{1,4}$/.test(value)) return null;
-  const year = Number(value);
-  return year > 0 ? year : null;
-}
+import { calendarYear, yearPrefix } from "./calendar.js";
 
 async function goalProgress(accountId: number, year: number) {
   const finishedInYear = {
-    accountId, status: "finished", completionDate: { startsWith: `${String(year).padStart(4, "0")}-` },
+    accountId, status: "finished", completionDate: { startsWith: yearPrefix(year) },
   };
   const [goal, current, previous] = await prisma.$transaction([
     prisma.readingGoal.findUnique({ where: { accountId_year: { accountId, year } }, select: { target: true } }),

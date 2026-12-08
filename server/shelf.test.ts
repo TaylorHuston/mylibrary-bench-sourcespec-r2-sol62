@@ -283,6 +283,104 @@ it("keeps read history private and preserves earlier reads through correction, f
   await request(app).get(reads).set("Cookie", cookie).expect(401);
 });
 
+it("preserves the stop year across correction, restart, promotion, and a later finish", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date(2079, 11, 31, 23, 59));
+    const { agent: owner, cookie } = await signIn(reader);
+    const { agent: staff } = await signIn(librarian, "librarian");
+    const accountId = (await db!.account.findUniqueOrThrow({ where: { email: reader } })).id;
+    const path = entry(progressBook);
+    const reads = `${path}/reads`;
+    const oldYear = "/api/reading-stats?year=2079";
+    const newYear = "/api/reading-stats?year=2080";
+    const check = async (year: number, finished: number, dnf: number, dnfPages: number) =>
+      owner.get(`/api/reading-stats?year=${year}`).expect(200, {
+        year, finished, finishedPages: 250 * finished, averageRating: null, dnf, dnfPages, hasUndatedDnf: false,
+      });
+
+    await owner.put(path).send({ status: "dnf", position: 40, unit: "pages", dnfReason: "December stop" }).expect(200);
+    const [first] = (await owner.get(reads).expect(200)).body;
+    const restart = `${reads}/${first.readId}/restart`;
+    await owner.get("/api/reading-stats").expect(200).expect("Cache-Control", "no-store");
+    await check(2079, 0, 1, 40);
+    await staff.get(oldYear + `&accountId=${accountId}`).expect(200, {
+      year: 2079, finished: 0, finishedPages: 0, averageRating: null, dnf: 0, dnfPages: 0, hasUndatedDnf: false,
+    });
+    await staff.post(restart).send({ accountId }).expect(409);
+    await request(app).get(oldYear).expect(401).expect("Cache-Control", "no-store");
+    await request(app).post(restart).expect(401);
+    await owner.post(reads).send({ status: "finished" }).expect(409);
+    await owner.get(reads).expect(200, [first]);
+
+    vi.setSystemTime(new Date(2080, 0, 1, 0, 1));
+    await owner.put(path).send({ status: "dnf", position: 41, unit: "pages", dnfReason: "Corrected stop" }).expect(200);
+    await check(2079, 0, 1, 41);
+    await check(2080, 0, 0, 0);
+    const attempts = await Promise.all([owner.post(restart), owner.post(restart)]);
+    expect(attempts.map(({ status }) => status).sort()).toEqual([201, 409]);
+    const [second, earlier] = (await owner.get(reads).expect(200)).body;
+    expect(earlier).toEqual({ ...first, current: false, position: 41, dnfReason: "Corrected stop" });
+    expect(second).toMatchObject({ current: true, status: "reading", position: null, unit: null, dnfReason: null, completionDate: null });
+
+    await owner.delete(`${reads}/${second.readId}`).expect(200);
+    await check(2079, 0, 1, 41);
+    await owner.post(restart).expect(201);
+    await owner.patch(path).send({ unit: "pages", position: 100 }).expect(200);
+    await owner.put(path).send({ status: "finished" }).expect(200);
+    await owner.get("/api/reading-goal?year=2080").expect(200, { year: 2080, target: null, finished: 1 });
+    await check(2079, 0, 1, 41);
+    await check(2080, 1, 0, 0);
+    expect((await owner.get("/api/reading-stats").expect(200)).body.year).toBe(2080);
+
+    // DNF logged via the existing re-read path also gets its own stop date.
+    await owner.post(reads).send({ status: "dnf", position: 50, unit: "percent", dnfReason: "January stop" }).expect(201);
+    await check(2080, 1, 1, 125);
+    await owner.delete(`${reads}/${first.readId}`).expect(200);
+    await check(2079, 0, 0, 0);
+    await check(2080, 1, 1, 125);
+    await owner.delete(path).expect(204);
+    await check(2080, 0, 0, 0);
+    for (const query of ["", "0", "10000", "20.5", "2080&year=2079"]) {
+      await owner.get(`/api/reading-stats?year=${query}`).expect(400);
+    }
+    await owner.delete("/api/session").expect(204);
+    await request(app).get(newYear).set("Cookie", cookie).expect(401);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("uses current catalog pages and personal ratings, not a historical snapshot or community rating", async () => {
+  const { agent: owner } = await signIn(reader);
+  const { agent: staff } = await signIn(librarian, "librarian");
+  const isbn13 = libraryBook;
+  const path = entry(isbn13);
+  const reviews = `/api/reviews/${isbn13}`;
+  const year = 2084;
+  const stats = `/api/reading-stats?year=${year}`;
+  const accountId = (await db!.account.findUniqueOrThrow({ where: { email: reader } })).id;
+  await owner.put(path).send({ status: "finished", completionDate: "2084-01-01" }).expect(200);
+  await owner.post(`${path}/reads`).send({ status: "finished", completionDate: "2084-03-01" }).expect(201);
+  // A deterministic past-year stop fixture keeps catalog edit assertions independent of the clock.
+  await db!.previousRead.create({ data: {
+    accountId, isbn13, readId: "stats-stop", status: "dnf", unit: "percent", position: 50, stoppedDate: "2084-02-01",
+    dnfReason: "Private stop",
+  } });
+  await owner.put(reviews).send({ rating: 3.25 }).expect(204);
+  await staff.put(reviews).send({ rating: 5 }).expect(204);
+  const before = { year, finished: 2, finishedPages: 500, averageRating: 3.25, dnf: 1, dnfPages: 125, hasUndatedDnf: false };
+  await owner.get(stats).expect(200, before);
+  await staff.patch(`/api/books/${isbn13}`).send({
+    title: "Updated Title", authors: ["New Author"], pageCount: 301, publishYear: 2000,
+  }).expect(204);
+  await owner.put(reviews).send({ rating: 4.75 }).expect(204);
+  const updated = { ...before, finishedPages: 602, averageRating: 4.75, dnfPages: 151 };
+  await owner.get(stats).expect(200, updated);
+  await owner.put(reviews).send({ reviewText: "Now unrated" }).expect(204);
+  await owner.get(stats).expect(200, { ...updated, averageRating: null });
+});
+
 it("keeps private tag references and assignments scoped to the active account", async () => {
   const { agent: owner, cookie } = await signIn(reader);
   const { agent: staff } = await signIn(librarian, "librarian");

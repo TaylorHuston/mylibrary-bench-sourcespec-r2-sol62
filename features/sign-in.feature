@@ -1,6 +1,6 @@
 Feature: Sign-in and private navigation
   MyLibrary is private so readers and librarians must sign in before viewing the
-  Catalog or My Library. The shell identifies the signed-in account on every page.
+  Catalog, My Library, or Reading Stats. The shell identifies the signed-in account on every page.
 
   Rule: Protected pages require an active session
     The shell shows the account email, role, links to Catalog and My Library, and

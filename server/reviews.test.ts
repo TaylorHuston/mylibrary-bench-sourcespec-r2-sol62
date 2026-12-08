@@ -174,6 +174,10 @@ it("uses the contributor's retained finish without exposing it or counting the r
       expect(text).not.toContain(secret);
     }
   }
+  await author.post(`${reads}/${unfinished.readId}/restart`).expect(201);
+  const [restarted] = (await author.get(reads).expect(200)).body;
+  await expectSummary(peer, isbn13, 3.25, 2);
+  await author.delete(`${reads}/${restarted.readId}`).expect(200, { isbn13, ...dnf, completionDate: null });
   await author.delete(`${reads}/${newer.readId}`).expect(200);
   await expectSummary(peer, isbn13, 3.25, 2);
   await author.delete(`${reads}/${older.readId}`).expect(200);
@@ -181,6 +185,43 @@ it("uses the contributor's retained finish without exposing it or counting the r
   await author.get(entry).expect(200, { isbn13, ...dnf, completionDate: null });
   await author.delete(entry).expect(204);
   await expectSummary(peer, isbn13, 3.25, 2);
+});
+
+it.each([
+  { isbn: "9781234569419", hidden: false },
+  { isbn: "9781234569426", hidden: true },
+])("keeps a restarted DNF rating out until a finish, respecting moderation (hidden=$hidden)", async ({ isbn, hidden }) => {
+  const { agent: author } = await signIn(reader);
+  const { agent: peer } = await signIn(other);
+  const { agent: staff } = await signIn(librarian);
+  const entry = shelf(isbn);
+  const stats = "/api/reading-stats?year=2021";
+  const contribution = { rating: 4.25, reviewText: "Giving it a second chance" };
+  await staff.post(books).send(book(isbn)).expect(201);
+  await peer.put(review(isbn)).send({ rating: 2.25 }).expect(204);
+  await author.put(entry).send({ status: "dnf", position: 20, unit: "pages", dnfReason: "Private stop" }).expect(200);
+  await author.put(review(isbn)).send(contribution).expect(204);
+  const stopped = await expectSummary(peer, isbn, 2.25, 1);
+  if (hidden) {
+    await peer.post(flags(isbn)).send({ target: stopped.reviewFlagTargets[reader], reason: "Report" }).expect(204);
+    const [{ id }] = (await staff.get(moderation).expect(200)).body;
+    await staff.post(`${moderation}/${id}/hide`).send({ reason: "Guidelines violation" }).expect(204);
+  }
+  const [read] = (await author.get(`${entry}/reads`).expect(200)).body;
+  await author.post(`${entry}/reads/${read.readId}/restart`).expect(201);
+  await author.patch(entry).send({ unit: "percent", position: 100 }).expect(200);
+  const reading = await expectSummary(peer, isbn, 2.25, 1);
+  expect(reading.reviews).toEqual(hidden ? [] : [{ ...contribution, reviewerEmail: reader }]);
+  expect((await author.get(stats).expect(200)).body).toMatchObject({ finished: 0, finishedPages: 0, averageRating: null });
+
+  await author.put(entry).send({ status: "finished", completionDate: "2021-05-01" }).expect(200);
+  const finished = await expectSummary(peer, isbn, hidden ? 2.25 : 3.25, hidden ? 1 : 2);
+  expect(finished.reviews).toEqual(reading.reviews);
+  const own = (await author.get(detail(isbn)).expect(200)).body;
+  expect(own.myContribution).toEqual(contribution);
+  expect(own.myReviewHideReason).toBe(hidden ? "Guidelines violation" : null);
+  expect((await author.get(stats).expect(200)).body).toMatchObject({ finished: 1, finishedPages: 250, averageRating: 4.25 });
+  await author.delete(entry).expect(204);
 });
 
 it("preserves contributions on a shelf-blocked delete and removes them with a deleted book", async () => {
@@ -227,7 +268,11 @@ it("authorizes reporting and moderation, dismisses one flag, and hides without c
     status: "dnf", position: 15, unit: "pages", dnfReason: "Private stopping reason",
   }).expect(201);
   await author.put("/api/reading-goal?year=2020").send({ target: 3 }).expect(200);
-  const snapshot = async () => Promise.all([shelf(isbn), `${shelf(isbn)}/reads`, "/api/shelf", "/api/reading-goal?year=2020"]
+  const stats = "/api/reading-stats?year=2020";
+  await author.get(stats).expect(200, {
+    year: 2020, finished: 1, finishedPages: 250, averageRating: 4.25, dnf: 0, dnfPages: 0, hasUndatedDnf: false,
+  });
+  const snapshot = async () => Promise.all([shelf(isbn), `${shelf(isbn)}/reads`, "/api/shelf", "/api/reading-goal?year=2020", stats]
     .map(async (path) => (await author.get(path).expect(200)).body));
   const readingBefore = await snapshot();
   const before = await expectSummary(peer, isbn, 3.75, 2);
