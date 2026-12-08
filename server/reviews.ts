@@ -5,7 +5,10 @@ import { canonicalIsbn } from "./isbn.js";
 import type { ReadIdentity } from "./session.js";
 
 export const ratingInputs = {
-  shelf: { where: { status: "dnf" }, select: { accountId: true } },
+  shelf: {
+    where: { status: "dnf", previousReads: { none: { status: "finished" } } },
+    select: { accountId: true },
+  },
   contributions: { select: { accountId: true, quarterStars: true } },
 } satisfies Prisma.BookInclude;
 

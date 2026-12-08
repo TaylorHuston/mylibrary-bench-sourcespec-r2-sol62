@@ -2,9 +2,11 @@ Feature: Personal Library and Annual Reading Goal
   Readers and librarians can find their own books and see how many they finished in a calendar year.
 
   Rule: My Library shows the signed-in account's shelf and personal ratings
-    Reading entries show the latest saved position, Finished entries show the
-    completion date, and Did Not Finish entries show the stopping point and
-    reason. A personal rating is shown even for a book marked Did Not Finish.
+    Each book appears once. Its current shelf status determines what it shows
+    and which status filters it matches, regardless of prior reads. Reading
+    shows the latest saved position, Finished shows the completion date, and
+    Did Not Finish shows the stopping point and reason. A personal rating is
+    shown even for a book marked Did Not Finish.
     A text-only review is unrated; other people's ratings never fill the gap.
 
     Scenario: Seeing saved reading details and personal ratings on one page
@@ -124,11 +126,13 @@ Feature: Personal Library and Annual Reading Goal
       And I view my reading goal for 2020
       Then my reading goal shows "0 of 12 books finished in 2020."
 
-  Rule: Annual progress counts current Finished entries by their saved completion year
-    Only the signed-in account's shelf counts. Reading at 100%, Want to read
-    and Did Not Finish do not count. Library filters do not change the count.
-    The count can exceed the goal. Reopening or removing an entry removes its
-    finish from the count; finishing again uses the newly saved date.
+  Rule: Annual progress counts all retained finishes by their saved completion year
+    Count each Finished read from the signed-in account, even if it is not
+    current or is a repeat finish of the same book. Reading at 100%, Want to
+    read, and Did Not Finish do not count. Library filters do not change the
+    count, which can exceed the goal. Correcting a finished read or removing
+    one session affects only that read. Removing the shelf entry removes all
+    that book's finishes from the account's goals.
 
     Scenario: Counting across New Year and after reopening or removing a book
       Given I have a fresh reader account "library-year@mylibrary.local"
@@ -178,6 +182,37 @@ Feature: Personal Library and Annual Reading Goal
       When I follow the My Library link
       And I view my reading goal for 2024
       Then my reading goal shows "1 of 1 book finished in 2024."
+
+    Scenario: Counting multiple finishes of the same book across two years
+      Given I have a fresh reader account "reread-goal@mylibrary.local"
+      And I am signed in as "reread-goal@mylibrary.local"
+      When I open the details for ISBN "9780441172719"
+      And I mark the book finished with date "2023-12-31"
+      And I log a Finished re-read dated "2024-01-01"
+      And I log a Finished re-read dated "2024-02-01"
+      And I log a Did Not Finish re-read at "40" "Pages" with reason "Paused this time"
+      And I follow the My Library link
+      Then my library results are "Dune"
+      And my shelf lists "Dune" as "Did Not Finish"
+      When I view my library searching for "" with status "Finished" and sort "Title (A–Z)"
+      Then my library shows no matches
+      When I view my reading goal for 2023
+      Then my reading goal shows "1 book finished in 2023. Set a target for this year."
+      When I view my reading goal for 2024
+      And I set my reading target to "1"
+      Then my reading goal shows "2 of 1 book finished in 2024."
+      When I open the details for ISBN "9780441172719"
+      And I confirm removing read "Earlier read: Finished — 2024-01-01"
+      And I follow the My Library link
+      And I view my reading goal for 2024
+      Then my reading goal shows "1 of 1 book finished in 2024."
+      When I open "Dune" from my shelf
+      And I confirm removing the whole shelf entry after its history warning
+      And I follow the My Library link
+      And I view my reading goal for 2024
+      Then my reading goal shows "0 of 1 book finished in 2024."
+      When I view my reading goal for 2023
+      Then my reading goal shows "0 books finished in 2023. Set a target for this year."
 
   Rule: A private tag selection combines with search and status without changing sort or goal progress
     Only the signed-in account's tags are offered. A bookmark restores that

@@ -40,12 +40,30 @@ model ShelfEntry {
   completionDate String?
   dnfReason      String?
   updatedAt      DateTime?
+  currentReadId  String?
+  previousReads  PreviousRead[]
   account        Account @relation(fields: [accountId], references: [id])
   book           Book    @relation(fields: [isbn13], references: [isbn13], onDelete: Restrict)
   tags           ShelfTag[]
 
   @@id([accountId, isbn13])
   @@index([isbn13])
+}
+
+model PreviousRead {
+  order          Int    @id @default(autoincrement())
+  accountId      Int
+  isbn13         String
+  readId         String
+  status         String
+  position       Float?
+  unit           String?
+  completionDate String?
+  dnfReason      String?
+  entry          ShelfEntry @relation(fields: [accountId, isbn13], references: [accountId, isbn13], onDelete: Cascade)
+
+  @@unique([accountId, isbn13, readId])
+  @@index([accountId, status, completionDate])
 }
 
 model PersonalTag {

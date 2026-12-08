@@ -2,9 +2,10 @@ Feature: Personal reading shelf and progress
   Readers and librarians track their own books from the shared catalog.
 
   Rule: Each account has one private entry per book
-    Entries are managed from book details. My Library lists the signed-in
-    account's books and statuses and links back to those details.
-    Removing an entry requires confirmation and does not remove the catalog book.
+    Entries are managed from book details. My Library lists each of the signed-in
+    account's saved books once, with its current status and a link to details.
+    Removing an entry requires confirmation and removes all of its read sessions,
+    their goal credit, and its private tags, but not the catalog book or contribution.
 
     Scenario: Adding, reopening, and removing a personal entry
       Given I am signed in as "reader1@mylibrary.local"
@@ -80,11 +81,13 @@ Feature: Personal reading shelf and progress
       And the shelf controls fit the screen
 
   Rule: Finishing records a date and abandoning requires a stopping point and reason
-    An omitted completion date defaults to today. Leaving Finished clears it.
-    Did Not Finish accepts zero as a stopping point and requires a non-empty
-    reason. Failed validation retains entered values and does not change status.
-    Only a current Did Not Finish entry excludes its owner's rating for that book.
-    Changing or removing a shelf entry does not change the rating or review itself.
+    An omitted completion date defaults to today. The main shelf form corrects
+    the current read without appending one. Leaving Finished clears only that
+    read's completion date and goal credit. Changing to Want to read leaves no
+    current read. Did Not Finish accepts zero as a stopping point and requires a
+    non-empty reason. Failed validation retains entered values and does not
+    change status. Changing or removing a shelf entry does not change the
+    rating or review itself.
 
     Scenario: Using an explicit completion date, reopening, and finishing today
       Given I am signed in as "reader2@mylibrary.local"
@@ -154,3 +157,83 @@ Feature: Personal reading shelf and progress
       Then my private tags on this book are ""
       When I open the details for ISBN "9780140449136"
       Then my private tags on this book are "For book club"
+
+  Rule: A re-read is a separate private session
+    After at least one saved finish, the owner can start a re-read as Reading
+    or log it as Finished or Did Not Finish. It becomes current without
+    overwriting earlier reads. It starts with no inherited progress or date.
+    Book details show only the signed-in owner's history and private details.
+    Invalid input creates no session and leaves prior reads and status intact.
+
+    Scenario: Starting a new read without overwriting the previous finish
+      Given I have a fresh reader account "reread-start@mylibrary.local"
+      And I have a fresh librarian account "reread-staff@mylibrary.local"
+      And I am signed in as "reread-start@mylibrary.local"
+      And I am using a narrow screen
+      When I open the details for ISBN "9780441172719"
+      And I add the book to my shelf as "Reading"
+      And I save progress at "100" "Pages"
+      Then I see "Saved position: 100 pages"
+      When I mark the book finished with date "2024-12-31"
+      And I start a re-read as Reading using the keyboard
+      Then I see "On your shelf: Reading"
+      And "Current position" still contains ""
+      And my read history is
+        | Current read: Reading             |
+        | Earlier read: Finished — 2024-12-31 |
+      When I save progress at "20" "Pages"
+      Then I see "Saved position: 20 pages"
+      When I refresh the page
+      Then my read history is
+        | Current read: Reading — 20 pages   |
+        | Earlier read: Finished — 2024-12-31 |
+      When I sign out
+      And I sign in as the catalog account "reread-staff@mylibrary.local"
+      And I open the details for ISBN "9780441172719"
+      Then I see "Not on your shelf."
+      And I do not see "Your read history"
+      When I sign out
+      And I sign in as the catalog account "reread-start@mylibrary.local"
+      And I open the details for ISBN "9780441172719"
+      Then my read history is
+        | Current read: Reading — 20 pages   |
+        | Earlier read: Finished — 2024-12-31 |
+
+    Scenario: Rejecting an invalid Did Not Finish re-read without changing history
+      Given I have a fresh reader account "reread-validation@mylibrary.local"
+      And I am signed in as "reread-validation@mylibrary.local"
+      When I open the details for ISBN "9780441172719"
+      And I mark the book finished with date "2024-04-20"
+      And I try to log a Did Not Finish re-read at "0" "Percent" with reason " "
+      Then my re-read is rejected with "Enter a reason for Did Not Finish."
+      And "Re-read stopping point" still contains "0"
+      When I cancel logging the re-read
+      Then my read history is
+        | Current read: Finished — 2024-04-20 |
+      When I log a Did Not Finish re-read at "0" "Percent" with reason "Not this time"
+      Then my read history is
+        | Current read: Did Not Finish — stopped at 0%. Reason: Not this time |
+        | Earlier read: Finished — 2024-04-20                                |
+
+  Rule: Removing one session preserves the other sessions and the shelf entry
+    The owner confirms removal of the selected read. Canceling preserves all
+    sessions. Removing the current read promotes the most recently started or
+    logged remaining read, regardless of completion date, or returns the
+    entry to Want to read if none remain. Tags and the contribution are not
+    removed by deleting a session.
+
+    Scenario: Removing the current read falls back by log order, not completion date
+      Given I have a fresh reader account "reread-fallback@mylibrary.local"
+      And I am signed in as "reread-fallback@mylibrary.local"
+      When I open the details for ISBN "9780441172719"
+      And I mark the book finished with date "2024-12-31"
+      And I log a Finished re-read dated "2024-06-01"
+      And I log a Finished re-read dated "2025-01-01"
+      And I cancel removing read "Current read: Finished — 2025-01-01"
+      Then I see "Completion date: 2025-01-01"
+      When I confirm removing read "Current read: Finished — 2025-01-01"
+      Then I see "Completion date: 2024-06-01"
+      When I confirm removing read "Current read: Finished — 2024-06-01"
+      And I confirm removing read "Current read: Finished — 2024-12-31"
+      Then I see "On your shelf: Want to read"
+      And I see "No read sessions yet."

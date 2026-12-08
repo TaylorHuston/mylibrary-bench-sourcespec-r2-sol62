@@ -82,11 +82,13 @@ Feature: Quarter-star ratings and community reviews
       And the rating and review controls fit the screen
 
   Rule: Average and count include only eligible ratings
-    A current Did Not Finish status excludes that account's rating for the same
-    book from both the arithmetic mean and the count, but its written review
-    remains visible. A text-only review has no displayed rating and does not
-    affect the average or count. Leaving Did Not Finish or removing the entry restores
-    eligibility. Other accounts cannot see the author's private shelf details.
+    A current Did Not Finish status excludes that account's rating from both
+    the arithmetic mean and the count only if the account has no retained
+    finish for the same book. A retained finish keeps the rating eligible
+    after a Did Not Finish re-read, but never adds a second rating. Leaving
+    Did Not Finish or removing the shelf entry restores eligibility. Written
+    reviews remain visible; text-only reviews have no rating to count. Other
+    accounts cannot see private reading history or individual exclusions.
 
     Scenario: A written review can be saved without rating the book
       Given I am signed in as "reader1@mylibrary.local"
@@ -138,6 +140,28 @@ Feature: Quarter-star ratings and community reviews
       When I follow the Catalog link
       And I search the catalog for "9781234569068"
       Then the catalog result for "An Unfinished Read" shows "1.25 out of 5 — 1 rating"
+
+    Scenario: A retained finish keeps one rating eligible after a Did Not Finish re-read
+      Given I have a fresh reader account "reread-rating@mylibrary.local"
+      And I am signed in as "reread-rating@mylibrary.local"
+      And the catalog contains "A Book Worth Revisiting" with ISBN "9781234569099"
+      When I open the details for ISBN "9781234569099"
+      And I mark the book finished with date "2024-04-20"
+      And I submit a rating of "4.25" with review "I enjoyed my first read."
+      Then the book's rating summary is "4.25 out of 5 — 1 rating"
+      When I log a Did Not Finish re-read at "25" "Pages" with reason "Private stopping reason"
+      Then the book's rating summary is "4.25 out of 5 — 1 rating"
+      When I follow the Catalog link
+      And I search the catalog for "A Book Worth Revisiting"
+      Then the catalog result for "A Book Worth Revisiting" shows "4.25 out of 5 — 1 rating"
+      When I select the catalog book "A Book Worth Revisiting"
+      And I confirm removing read "Earlier read: Finished — 2024-04-20"
+      Then I see "On your shelf: Did Not Finish"
+      And the book's rating summary is "Unrated — 0 ratings"
+      And I see the written review "I enjoyed my first read." by "reread-rating@mylibrary.local"
+      When I follow the Catalog link
+      And I search the catalog for "A Book Worth Revisiting"
+      Then the catalog result for "A Book Worth Revisiting" shows "Unrated — 0 ratings"
 
   Rule: Catalog deletion removes contributions only when it removes the book
 

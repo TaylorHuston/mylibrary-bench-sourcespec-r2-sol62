@@ -9,13 +9,15 @@ function calendarYear(value: unknown) {
 }
 
 async function goalProgress(accountId: number, year: number) {
-  const [goal, finished] = await prisma.$transaction([
+  const finishedInYear = {
+    accountId, status: "finished", completionDate: { startsWith: `${String(year).padStart(4, "0")}-` },
+  };
+  const [goal, current, previous] = await prisma.$transaction([
     prisma.readingGoal.findUnique({ where: { accountId_year: { accountId, year } }, select: { target: true } }),
-    prisma.shelfEntry.count({ where: {
-      accountId, status: "finished", completionDate: { startsWith: `${String(year).padStart(4, "0")}-` },
-    } }),
+    prisma.shelfEntry.count({ where: finishedInYear }),
+    prisma.previousRead.count({ where: finishedInYear }),
   ]);
-  return { year, target: goal ? Number(goal.target) : null, finished };
+  return { year, target: goal ? Number(goal.target) : null, finished: current + previous };
 }
 
 export function createReadingGoalRouter(readIdentity: ReadIdentity) {

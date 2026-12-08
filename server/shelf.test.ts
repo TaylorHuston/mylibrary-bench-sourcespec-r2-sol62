@@ -207,6 +207,82 @@ it("scopes annual targets and counts to the session and validates before saving"
   await request(app).put(goal).set("Cookie", cookie).send({ target: 2 }).expect(401);
 });
 
+it("keeps read history private and preserves earlier reads through correction, fallback, and removal", async () => {
+  const { agent: owner, cookie } = await signIn(reader);
+  const { agent: staff } = await signIn(librarian, "librarian");
+  const isbn13 = "9780141439563";
+  const path = entry(isbn13);
+  const reads = `${path}/reads`;
+  const book = `/api/books/${isbn13}`;
+  const accountId = (await db!.account.findUniqueOrThrow({ where: { email: reader } })).id;
+  const goal = "/api/reading-goal?year=2019";
+  await db!.book.create({ data: { isbn13, title: "A Read to Keep", authors: "Author", pageCount: 250, publishYear: 2000 } });
+  // The existing database's current row has no session identity until it is moved or replaced.
+  await db!.shelfEntry.create({ data: { accountId, isbn13, status: "finished", completionDate: "2019-12-31", position: 250, unit: "pages" } });
+  const saved = await owner.get(reads).expect(200).expect("Cache-Control", "no-store");
+  const first = saved.body[0];
+  expect(saved.body).toEqual([{
+    readId: expect.any(String), current: true, status: "finished", completionDate: "2019-12-31",
+    position: 250, unit: "pages", dnfReason: null,
+  }]);
+  await owner.get(goal).expect(200, { year: 2019, target: null, finished: 1 });
+  await owner.post(`${path}/tags`).send({ label: "Read again" }).expect(204);
+  await staff.put(path).send({ status: "reading" }).expect(200);
+  const staffReads = (await staff.get(reads).expect(200)).body;
+  expect(staffReads).toEqual([expect.objectContaining({ status: "reading", readId: expect.any(String) })]);
+  await staff.post(reads).send({ accountId, status: "finished" }).expect(409);
+  await staff.delete(`${reads}/${first.readId}`).send({ accountId }).expect(404);
+  await staff.get(reads).expect(200, staffReads);
+  await request(app).get(reads).expect(401);
+  await request(app).post(reads).send({ status: "reading" }).expect(401);
+  await request(app).delete(`${reads}/${first.readId}`).expect(401);
+  await owner.post(reads).send({ status: "dnf", position: 0, unit: "pages", dnfReason: " " }).expect(400);
+  await owner.get(reads).expect(200, [first]);
+
+  const second = await owner.post(reads).send({ status: "reading" }).expect(201);
+  expect(second.body).toMatchObject({ status: "reading", position: null, unit: null, completionDate: null });
+  await owner.patch(path).send({ position: 40, unit: "percent" }).expect(200);
+  await owner.put(path).send({ status: "finished", completionDate: "2019-01-01" }).expect(200);
+  const [newer] = (await owner.get(reads).expect(200)).body;
+  await owner.put(goal).send({ target: 1 }).expect(200, { year: 2019, target: 1, finished: 2 });
+  await owner.post(reads).send({ status: "finished", completionDate: "2020-01-01" }).expect(201);
+  const [last] = (await owner.get(reads).expect(200)).body;
+  await owner.delete(`${reads}/${last.readId}`).expect(200, {
+    isbn13, status: "finished", completionDate: "2019-01-01", position: 40, unit: "percent", dnfReason: null,
+  });
+  await owner.get(reads).expect(200, [newer, { ...first, current: false }]);
+  await owner.put(path).send({ status: "dnf", position: 0, unit: "pages", dnfReason: "Correction" }).expect(200);
+  await owner.get(goal).expect(200, { year: 2019, target: 1, finished: 1 });
+  expect((await owner.get(reads).expect(200)).body[0]).toMatchObject({ readId: newer.readId, status: "dnf", dnfReason: "Correction" });
+  await owner.put(path).send({ status: "finished", completionDate: "2019-02-01" }).expect(200);
+  await owner.get(goal).expect(200, { year: 2019, target: 1, finished: 2 });
+  await owner.put(path).send({ status: "want-to-read" }).expect(200);
+  await owner.get(goal).expect(200, { year: 2019, target: 1, finished: 1 });
+  await owner.get(reads).expect(200, [{ ...first, current: false }]);
+  await owner.post(reads).send({ status: "reading" }).expect(201);
+  const [current] = (await owner.get(reads).expect(200)).body;
+  await owner.delete(`${reads}/${first.readId}`).expect(200);
+  await owner.get(goal).expect(200, { year: 2019, target: 1, finished: 0 });
+  await owner.delete(`${reads}/${current.readId}`).expect(200, {
+    isbn13, status: "want-to-read", completionDate: null, position: null, unit: null, dnfReason: null,
+  });
+  await owner.get(reads).expect(200, []);
+  expect((await owner.get(`${path}/tags`).expect(200)).body).toEqual([{ id: expect.any(String), label: "Read again" }]);
+  await staff.delete(path).expect(204);
+  await staff.delete(book).expect(409);
+
+  await owner.put(path).send({ status: "finished", completionDate: "2019-01-01" }).expect(200);
+  await owner.post(reads).send({ status: "finished", completionDate: "2019-02-01" }).expect(201);
+  await owner.delete(path).expect(204);
+  await owner.get(reads).expect(200, []);
+  await owner.get(goal).expect(200, { year: 2019, target: 1, finished: 0 });
+  await owner.get(`${path}/tags`).expect(200, []);
+  expect(await db!.previousRead.count({ where: { accountId, isbn13 } })).toBe(0);
+  await staff.delete(book).expect(204);
+  await owner.delete("/api/session").expect(204);
+  await request(app).get(reads).set("Cookie", cookie).expect(401);
+});
+
 it("keeps private tag references and assignments scoped to the active account", async () => {
   const { agent: owner, cookie } = await signIn(reader);
   const { agent: staff } = await signIn(librarian, "librarian");

@@ -11,7 +11,7 @@ const statusLabels = {
 };
 type Status = keyof typeof statusLabels;
 type Unit = "pages" | "percent";
-type ShelfAction = "status" | "progress" | "remove";
+type ShelfAction = "status" | "progress" | "remove" | "reread" | "remove-read";
 type Entry = {
   isbn13: string;
   status: Status;
@@ -20,6 +20,8 @@ type Entry = {
   completionDate: string | null;
   dnfReason: string | null;
 };
+type ReadSession = Omit<Entry, "isbn13"> & { readId: string; current: boolean };
+type ShelfError = { form: ShelfAction; message: string };
 const shelfApi = "/api/shelf";
 const shelfEntryApi = (isbn13: string) => `${shelfApi}/${encodeURIComponent(isbn13)}`;
 
@@ -139,23 +141,32 @@ function positionData(fields: FormData) {
   return { position: value === "" ? null : Number(value), unit: fields.get("unit") };
 }
 
-function PositionFields({ entry, stopping, pageCount }: { entry: Entry | null; stopping?: boolean; pageCount: number }) {
+function statusData(status: Status, fields: FormData) {
+  return status === "dnf" ? { status, ...positionData(fields), dnfReason: fields.get("dnfReason") }
+    : status === "finished" ? { status, completionDate: fields.get("completionDate") } : { status };
+}
+
+function PositionFields({ entry, stopping, pageCount, reread }: {
+  entry: Entry | null; stopping?: boolean; pageCount: number; reread?: boolean;
+}) {
+  const unitId = reread ? "reread-stopping-unit" : stopping ? "stopping-unit" : "progress-unit";
+  const label = reread ? "Re-read stopping point" : stopping ? "Stopping point" : "Current position";
   return <>
     <div>
-      <label htmlFor={stopping ? "stopping-unit" : "progress-unit"}>{stopping ? "Stopping point unit" : "Progress unit"}</label>
-      <select id={stopping ? "stopping-unit" : "progress-unit"} name="unit" defaultValue={entry?.unit ?? "pages"}>
+      <label htmlFor={unitId}>{reread ? "Re-read stopping point unit" : stopping ? "Stopping point unit" : "Progress unit"}</label>
+      <select id={unitId} name="unit" defaultValue={entry?.unit ?? "pages"}>
         <option value="pages">Pages</option>
         <option value="percent">Percent</option>
       </select>
     </div>
-    <label>{stopping ? "Stopping point" : "Current position"}
+    <label>{label}
       <input name="position" type="number" inputMode="decimal" min="0" step="any" required defaultValue={entry?.position ?? ""} />
     </label>
     <p className="field-hint">Use a whole page from 0 to {pageCount}, or a percentage from 0 to 100.</p>
   </>;
 }
 
-function positionText(entry: Entry) {
+function positionText(entry: Pick<Entry, "position" | "unit">) {
   if (entry.position === null) return null;
   return entry.unit === "percent" ? `${entry.position}%` : `${entry.position} pages`;
 }
@@ -178,32 +189,127 @@ function ShelfTagEditor({ path }: { path: string }) {
   </section>;
 }
 
+function readSummary(read: ReadSession) {
+  const label = `${read.current ? "Current read" : "Earlier read"}: ${statusLabels[read.status]}`;
+  if (read.status === "finished" && read.completionDate) return `${label} — ${read.completionDate}`;
+  const position = positionText(read);
+  if (read.status === "dnf") return `${label} — stopped at ${position}. Reason: ${read.dnfReason}`;
+  return position ? `${label} — ${position}` : label;
+}
+
+function ReadHistory({ path, pageCount, pending, error, clearError, save }: {
+  path: string; pageCount: number; pending: boolean; error: ShelfError | null; clearError: () => void;
+  save: (form: "reread" | "remove-read", options: RequestInit, url: string) => Promise<void>;
+}) {
+  const result = useResource<ReadSession[]>(path);
+  const [status, setStatus] = useState<Status>("reading");
+  const [selected, setSelected] = useState<ReadSession | null>(null);
+  const [formKey, setFormKey] = useState(0);
+  const startDialog = useRef<HTMLDialogElement>(null);
+  const removeDialog = useRef<HTMLDialogElement>(null);
+  if (!result) return <p role="status">Loading your read history…</p>;
+  if ("error" in result) return <p role="alert">{errorMessage(result.error)}</p>;
+  const reads = result.data;
+  return <>
+    {reads.length > 0 ? <ol aria-label="Your read sessions">
+      {reads.map((read, index) => <li key={read.readId}>
+        <p>{readSummary(read)}</p>
+        <button type="button" aria-label={`Remove read ${reads.length - index}`} disabled={pending} onClick={() => {
+          clearError();
+          setSelected(read);
+          removeDialog.current?.showModal();
+        }}>Remove read</button>
+      </li>)}
+    </ol> : <p>No read sessions yet.</p>}
+    {reads.some((read) => read.status === "finished") && <button type="button" disabled={pending} onClick={() => {
+      clearError();
+      setStatus("reading");
+      setFormKey((key) => key + 1);
+      startDialog.current?.showModal();
+    }}>Start Re-Read</button>}
+    <dialog ref={startDialog} aria-labelledby="reread-title" onCancel={(event) => { if (pending) event.preventDefault(); }}>
+      <h4 id="reread-title">Start a re-read</h4>
+      <form key={formKey} className="book-form" onSubmit={(event) => {
+        event.preventDefault();
+        void save("reread", json("POST", statusData(status, new FormData(event.currentTarget))), path);
+      }} noValidate>
+        <div>
+          <label htmlFor="reread-status">Re-read status</label>
+          <select id="reread-status" value={status} disabled={pending} onChange={(event) => {
+            setStatus(event.target.value as Status);
+            clearError();
+          }}>
+            <option value="reading">Reading</option>
+            <option value="finished">Finished</option>
+            <option value="dnf">Did Not Finish</option>
+          </select>
+        </div>
+        {status === "finished" && <label>Re-read completion date (optional)<input type="date" name="completionDate" /></label>}
+        {status === "dnf" && <>
+          <PositionFields entry={null} stopping reread pageCount={pageCount} />
+          <label>Re-read reason for Did Not Finish<textarea name="dnfReason" required /></label>
+        </>}
+        <div className="actions">
+          <button type="button" disabled={pending} onClick={() => startDialog.current?.close()}>Cancel</button>
+          <button type="submit" disabled={pending}>Save re-read</button>
+        </div>
+        {error?.form === "reread" && <p role="alert">{error.message}</p>}
+      </form>
+    </dialog>
+    <dialog ref={removeDialog} aria-labelledby="remove-read-title" onCancel={(event) => { if (pending) event.preventDefault(); }}>
+      <h4 id="remove-read-title">Remove this read session?</h4>
+      {selected && <>
+        <p>{readSummary(selected)}</p>
+        <p>This removes only this session and any goal credit it earned.</p>
+        <div className="actions">
+          <button type="button" disabled={pending} onClick={() => removeDialog.current?.close()}>Cancel</button>
+          <button type="button" disabled={pending} onClick={() => void save("remove-read", { method: "DELETE" },
+            `${path}/${encodeURIComponent(selected.readId)}`)}>Confirm session removal</button>
+        </div>
+      </>}
+      {error?.form === "remove-read" && <p role="alert">{error.message}</p>}
+    </dialog>
+  </>;
+}
+
 function ShelfEditor({ path, initial, pageCount, onEligibilityChange }: {
   path: string; initial: Entry | null; pageCount: number; onEligibilityChange: () => void;
 }) {
   const [entry, setEntry] = useState(initial);
   const [status, setStatus] = useState<Status>(() => initial?.status ?? "want-to-read");
   const [pending, setPending] = useState<ShelfAction | null>(null);
-  const [error, setError] = useState<{ form: ShelfAction; message: string } | null>(null);
+  const [error, setError] = useState<ShelfError | null>(null);
   const [notice, setNotice] = useState("");
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const [readFormRevision, setReadFormRevision] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const statusSelect = useRef<HTMLSelectElement>(null);
+  const historyHeading = useRef<HTMLHeadingElement>(null);
 
-  async function save(form: ShelfAction, options: RequestInit) {
+  async function save(form: ShelfAction, options: RequestInit, url = path) {
     if (pending) return;
     setPending(form);
     setError(null);
     setNotice("");
     try {
-      const saved = await request<Entry | undefined>(path, options);
+      const saved = await request<Entry | undefined>(url, options);
       setEntry(saved ?? null);
-      if ((entry?.status === "dnf") !== (saved?.status === "dnf")) onEligibilityChange();
+      setHistoryRevision((value) => value + 1);
+      if (form !== "progress") onEligibilityChange();
+      if (form === "reread" || form === "remove-read") {
+        setStatus(saved?.status ?? "want-to-read");
+        setReadFormRevision((value) => value + 1);
+        // Move focus after the history dialog and its trigger have been replaced.
+        requestAnimationFrame(() => historyHeading.current?.focus());
+      }
       if (form === "remove") {
         dialog.current?.close();
         setStatus("want-to-read");
-        statusSelect.current?.focus();
+        requestAnimationFrame(() => statusSelect.current?.focus());
       }
-      setNotice(form === "remove" ? "Removed from your shelf." : form === "progress" ? "Progress saved." : "Shelf status saved.");
+      const notices: Record<ShelfAction, string> = { remove: "Removed from your shelf.", progress: "Progress saved.",
+        status: "Shelf status saved.", reread: "Re-read saved.", "remove-read": "Read session removed." };
+      setNotice(notices[form]);
     } catch (error) {
       setError({ form, message: errorMessage(error) });
     } finally {
@@ -213,10 +319,7 @@ function ShelfEditor({ path, initial, pageCount, onEligibilityChange }: {
 
   function saveStatus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const data = status === "dnf" ? { ...positionData(fields), dnfReason: fields.get("dnfReason") }
-      : status === "finished" ? { completionDate: fields.get("completionDate") } : {};
-    void save("status", json("PUT", { status, ...data }));
+    void save("status", json("PUT", statusData(status, new FormData(event.currentTarget))));
   }
 
   return <>
@@ -229,10 +332,10 @@ function ShelfEditor({ path, initial, pageCount, onEligibilityChange }: {
         <p>Reason: {entry.dnfReason}</p>
       </>}
     </> : <p>Not on your shelf.</p>}
-    <form className="book-form" aria-label="Shelf status" onSubmit={saveStatus} noValidate>
+    <form key={readFormRevision} className="book-form" aria-label="Shelf status" onSubmit={saveStatus} noValidate>
       <div>
         <label htmlFor="reading-status">Reading status</label>
-        <select id="reading-status" ref={statusSelect} value={status} disabled={pending === "status" || pending === "progress"} onChange={(event) => {
+        <select id="reading-status" ref={statusSelect} value={status} disabled={!!pending} onChange={(event) => {
           setStatus(event.target.value as Status);
           setError(null);
         }}>
@@ -249,7 +352,7 @@ function ShelfEditor({ path, initial, pageCount, onEligibilityChange }: {
       <button disabled={!!pending}>{entry ? "Save shelf status" : "Add to my shelf"}</button>
       {error?.form === "status" && <p role="alert">{error.message}</p>}
     </form>
-    {entry?.status === "reading" && <form className="book-form" aria-label="Reading progress" noValidate onSubmit={(event) => {
+    {entry?.status === "reading" && <form key={readFormRevision} className="book-form" aria-label="Reading progress" noValidate onSubmit={(event) => {
       event.preventDefault();
       void save("progress", json("PATCH", positionData(new FormData(event.currentTarget))));
     }}>
@@ -257,14 +360,21 @@ function ShelfEditor({ path, initial, pageCount, onEligibilityChange }: {
       <button disabled={!!pending}>Save progress</button>
       {error?.form === "progress" && <p role="alert">{error.message}</p>}
     </form>}
-    {entry && <ShelfTagEditor path={`${path}/tags`} />}
+    {entry && <>
+      <section aria-labelledby="read-history-title">
+        <h3 id="read-history-title" tabIndex={-1} ref={historyHeading}>Your read history</h3>
+        <ReadHistory key={historyRevision} path={`${path}/reads`} pageCount={pageCount} pending={!!pending}
+          error={error} clearError={() => setError(null)} save={save} />
+      </section>
+      <ShelfTagEditor path={`${path}/tags`} />
+    </>}
     {entry && <button type="button" disabled={!!pending} onClick={() => {
       setError(null);
       dialog.current?.showModal();
     }}>Remove from my shelf</button>}
     <dialog ref={dialog} aria-labelledby="remove-shelf-title" onCancel={(event) => { if (pending) event.preventDefault(); }}>
       <h3 id="remove-shelf-title">Remove from your shelf?</h3>
-      <p>This removes your saved reading data and private tags for this book, not the catalog book.</p>
+      <p>This removes all your read sessions, their annual goal credit, and your private tags for this book. It does not remove the catalog book.</p>
       <div className="actions">
         <button disabled={!!pending} onClick={() => dialog.current?.close()}>Cancel</button>
         <button disabled={!!pending} onClick={() => void save("remove", { method: "DELETE" })}>Confirm shelf removal</button>

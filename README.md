@@ -46,10 +46,17 @@ BDD suite uses a controlled loopback ISBN provider; it does not require a live s
 ## Personal reading shelf
 
 Either signed-in role can manage their own shelf from a book's detail page and
-reopen saved books from My Library. A reading entry holds its latest page or
-percentage. Finished entries store a calendar date (the server's local date by
-default), and Did Not Finish requires a stopping point and reason. Removing a
-shelf entry leaves the shared catalog and other accounts' shelves unchanged.
+reopen saved books from My Library. The main shelf form corrects the current read.
+Reading saves a page or percentage, Finished saves a calendar date (the server's
+local date by default), and Did Not Finish requires a stopping point and reason.
+
+After logging a finish, use **Start Re-Read** to log another read without replacing
+older ones. Book details show your private read history, including the current
+session. Removing one session leaves the rest, tags, and your contribution intact.
+Removing the current session makes the most recently logged remaining session
+current, or returns the book to Want to read. Removing the whole shelf entry
+deletes all its sessions, goal credit, and tags without changing the shared catalog
+or anyone else's shelf.
 
 Add or remove private tags on books already on your shelf. My Library can filter
 by tag alongside status and search. A bookmark does not include the tag name or
@@ -65,10 +72,10 @@ time sort after entries with a recorded update time.
 ### Annual Reading Goal
 
 Select a calendar year on My Library and save a positive whole-number target.
-The app opens to the server's current calendar year by default. Only your
-currently Finished shelf entries with a completion date in that year count,
-regardless of which books the library filters show. Reopening or removing a
-finished entry takes it out of the count.
+The app opens to the server's current calendar year by default. Every retained
+Finished session with a completion date in that year counts, including multiple
+finishes of the same book, regardless of which books the library filters show.
+Correcting or removing one completed session takes only that finish out of the count.
 
 ## Community ratings and reviews
 
@@ -76,10 +83,13 @@ Either signed-in role can rate a book from 0.25 to 5.00 in quarter-star steps,
 write a review without a rating, or do both on its detail page. Each account can
 edit or delete only its own contribution. Book details show full written reviews
 with the reviewers’ sign-in emails; catalog results show only the average and
-count. Text-only reviews and ratings from users who currently marked the book
-Did Not Finish do not affect either number, but their reviews remain visible. Librarian deletion of an unshelved book removes its
-ratings and reviews as well.
+count. Text-only reviews do not affect either number. A current Did Not Finish
+read excludes that account's rating only if the account has no retained finish for
+that book. Written reviews remain visible. Librarian deletion of an unshelved book
+removes its ratings and reviews as well.
 
 For an existing SQLite database, apply the additive schema updates with
-`npm run db:push` against the intended database. Do not use `npm run db:reset`
-to upgrade a database you want to keep.
+`npm run db:push` against the intended database. A previously saved reading state
+remains the current session (unless it was Want to read), and an existing dated
+finish still counts once. Do not use `npm run db:reset` to upgrade a database you
+want to keep.

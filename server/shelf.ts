@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { prisma } from "./db.js";
@@ -5,7 +6,15 @@ import { canonicalIsbn } from "./isbn.js";
 import { labelIdentity } from "./labels.js";
 import type { ReadIdentity } from "./session.js";
 
-const entryFields = { isbn13: true, status: true, position: true, unit: true, completionDate: true, dnfReason: true } as const;
+const readFields = { status: true, position: true, unit: true, completionDate: true, dnfReason: true } as const;
+const entryFields = { isbn13: true, ...readFields } as const;
+const currentFields = { ...readFields, currentReadId: true } as const;
+type ShelfKey = { accountId: number; isbn13: string };
+
+function readId(key: ShelfKey, storedId: string | null) {
+  // Unmodified pre-history shelf rows already represent one read. Give it a stable identity without a backfill.
+  return storedId ?? `legacy-${createHash("sha256").update(`${key.accountId}:${key.isbn13}`).digest("hex")}`;
+}
 
 class InvalidShelfEntry extends Error {}
 
@@ -31,6 +40,22 @@ function completionDate(value: unknown) {
     if (Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value) return value;
   }
   throw new InvalidShelfEntry("Enter a valid completion date.");
+}
+
+function statusFields(input: Record<string, unknown>, pageCount: number) {
+  const status = input.status;
+  if (status !== "want-to-read" && status !== "reading" && status !== "finished" && status !== "dnf") {
+    throw new InvalidShelfEntry("Choose a reading status.");
+  }
+  let stopping: { position: number; unit: string } | undefined;
+  let dnfReason: string | null = null;
+  if (status === "dnf") {
+    stopping = readingPosition(input, pageCount);
+    dnfReason = typeof input.dnfReason === "string" ? input.dnfReason.trim() : "";
+    if (!dnfReason) throw new InvalidShelfEntry("Enter a reason for Did Not Finish.");
+  }
+  return { status, completionDate: status === "finished" ? completionDate(input.completionDate) : null,
+    dnfReason, ...stopping, updatedAt: new Date() };
 }
 
 function pruneTags(tx: Prisma.TransactionClient, accountId: number) {
@@ -106,26 +131,13 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
       return;
     }
 
-    const input = req.body ?? {};
-    const status = input.status;
-    if (status !== "want-to-read" && status !== "reading" && status !== "finished" && status !== "dnf") {
-      throw new InvalidShelfEntry("Choose a reading status.");
-    }
-
-    const fields = { status, completionDate: status === "finished" ? completionDate(input.completionDate) : null,
-      dnfReason: null as string | null, updatedAt: new Date() };
-    let position: { position: number; unit: string } | undefined;
-    if (status === "dnf") {
-      position = readingPosition(input, book.pageCount);
-      fields.dnfReason = typeof input.dnfReason === "string" ? input.dnfReason.trim() : "";
-      if (!fields.dnfReason) throw new InvalidShelfEntry("Enter a reason for Did Not Finish.");
-    }
-
+    const fields = statusFields(req.body ?? {}, book.pageCount);
+    const newReadId = randomUUID();
     try {
       const entry = await prisma.shelfEntry.upsert({
         where: { accountId_isbn13: { accountId, isbn13 } },
-        create: { accountId, isbn13, ...fields, ...position },
-        update: { ...fields, ...position },
+        create: { accountId, isbn13, ...fields, currentReadId: newReadId },
+        update: { ...fields, ...(fields.status === "want-to-read" ? { currentReadId: newReadId } : {}) },
         select: entryFields,
       });
       res.json(entry);
@@ -150,6 +162,82 @@ export function createShelfRouter(readIdentity: ReadIdentity) {
       select: entryFields,
     });
     if (!entry) res.status(409).json({ error: "Set this book to Reading before logging progress." });
+    else res.json(entry);
+  });
+
+  router.get("/:isbn13/reads", async (req, res) => {
+    const key: ShelfKey = { accountId: res.locals.accountId, isbn13: req.params.isbn13 };
+    const entry = await prisma.shelfEntry.findUnique({
+      where: { accountId_isbn13: key },
+      select: { ...currentFields, previousReads: {
+        select: { ...readFields, readId: true }, orderBy: { order: "desc" },
+      } },
+    });
+    if (!entry) {
+      res.json([]);
+      return;
+    }
+    const { currentReadId, previousReads, ...current } = entry;
+    res.json([
+      ...(current.status === "want-to-read" ? [] : [{ ...current, readId: readId(key, currentReadId), current: true }]),
+      ...previousReads.map((read) => ({ ...read, current: false })),
+    ]);
+  });
+
+  router.post("/:isbn13/reads", async (req, res) => {
+    const key: ShelfKey = { accountId: res.locals.accountId, isbn13: req.params.isbn13 };
+    const book = await prisma.book.findUnique({ where: { isbn13: key.isbn13 }, select: { pageCount: true } });
+    if (!book) {
+      res.status(404).json({ error: "Book not found." });
+      return;
+    }
+    const fields = statusFields(req.body ?? {}, book.pageCount);
+    if (fields.status === "want-to-read") throw new InvalidShelfEntry("Choose Reading, Finished, or Did Not Finish.");
+    const where = { accountId_isbn13: key };
+    const entry = await prisma.$transaction(async (tx) => {
+      const current = await tx.shelfEntry.findUnique({ where, select: currentFields });
+      if (!current || (current.status !== "finished" && !await tx.previousRead.findFirst({
+        where: { ...key, status: "finished" }, select: { order: true },
+      }))) return null;
+      const { currentReadId, ...previous } = current;
+      if (previous.status !== "want-to-read") {
+        await tx.previousRead.create({ data: { ...key, ...previous, readId: readId(key, currentReadId) } });
+      }
+      return tx.shelfEntry.update({ where, select: entryFields,
+        data: { position: null, unit: null, ...fields, currentReadId: randomUUID() },
+      });
+    });
+    if (!entry) res.status(409).json({ error: "Finish this book before starting a re-read." });
+    else res.status(201).json(entry);
+  });
+
+  router.delete("/:isbn13/reads/:readId", async (req, res) => {
+    const key: ShelfKey = { accountId: res.locals.accountId, isbn13: req.params.isbn13 };
+    const where = { accountId_isbn13: key };
+    const requestedId = req.params.readId;
+    const entry = await prisma.$transaction(async (tx) => {
+      const current = await tx.shelfEntry.findUnique({ where, select: currentFields });
+      if (!current) return null;
+      const updatedAt = new Date();
+      if (current.status === "want-to-read" || readId(key, current.currentReadId) !== requestedId) {
+        const { count } = await tx.previousRead.deleteMany({ where: { ...key, readId: requestedId } });
+        if (!count) return null;
+        return tx.shelfEntry.update({ where, data: { updatedAt }, select: entryFields });
+      }
+      const latest = await tx.previousRead.findFirst({
+        where: key, orderBy: { order: "desc" }, select: { ...readFields, readId: true, order: true },
+      });
+      if (latest) {
+        const { readId: currentReadId, order, ...fields } = latest;
+        await tx.previousRead.delete({ where: { order } });
+        return tx.shelfEntry.update({ where, data: { ...fields, currentReadId, updatedAt }, select: entryFields });
+      }
+      return tx.shelfEntry.update({ where, select: entryFields, data: {
+        status: "want-to-read", currentReadId: randomUUID(), position: null, unit: null,
+        completionDate: null, dnfReason: null, updatedAt,
+      } });
+    });
+    if (!entry) res.status(404).json({ error: "Read session not found." });
     else res.json(entry);
   });
 

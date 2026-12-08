@@ -151,6 +151,38 @@ it("recalculates both summaries from the same-book DNF status without exposing s
   expect((await expectSummary(peer, aggregateBook, 8.5 / 3, 3)).reviews).toEqual(details.reviews);
 });
 
+it("uses the contributor's retained finish without exposing it or counting the rating twice", async () => {
+  const { agent: author } = await signIn(reader);
+  const { agent: peer } = await signIn(other);
+  const isbn13 = "9781234569099";
+  const entry = shelf(isbn13);
+  const reads = `${entry}/reads`;
+  const reviewText = "Still liked the first read.";
+  const dnf = { status: "dnf", position: 15, unit: "pages", dnfReason: "Private re-read reason" };
+  await db!.book.create({ data: { ...book(isbn13), authors: "Test Author" } });
+  await author.put(review(isbn13)).send({ rating: 4.25, reviewText }).expect(204);
+  await peer.put(review(isbn13)).send({ rating: 2.25 }).expect(204);
+  await author.put(entry).send({ status: "finished", completionDate: "2018-11-10" }).expect(200);
+  await author.post(reads).send({ status: "finished", completionDate: "2023-12-31" }).expect(201);
+  await author.post(reads).send(dnf).expect(201);
+  const [unfinished, newer, older] = (await author.get(reads).expect(200)).body;
+  const details = await expectSummary(peer, isbn13, 3.25, 2);
+  expect(details.reviews).toEqual([{ rating: 4.25, reviewText, reviewerEmail: reader }]);
+  for (const url of [detail(isbn13), `${books}?q=${isbn13}`]) {
+    const { text } = await peer.get(url).expect(200);
+    for (const secret of [unfinished.readId, older.readId, dnf.dnfReason, older.completionDate]) {
+      expect(text).not.toContain(secret);
+    }
+  }
+  await author.delete(`${reads}/${newer.readId}`).expect(200);
+  await expectSummary(peer, isbn13, 3.25, 2);
+  await author.delete(`${reads}/${older.readId}`).expect(200);
+  expect((await expectSummary(peer, isbn13, 2.25, 1)).reviews).toEqual(details.reviews);
+  await author.get(entry).expect(200, { isbn13, ...dnf, completionDate: null });
+  await author.delete(entry).expect(204);
+  await expectSummary(peer, isbn13, 3.25, 2);
+});
+
 it("preserves contributions on a shelf-blocked delete and removes them with a deleted book", async () => {
   const { agent: author } = await signIn(reader);
   const { agent: staff } = await signIn(librarian);
