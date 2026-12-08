@@ -30,7 +30,7 @@ export function errorMessage(error: unknown) {
   return error instanceof RequestError ? error.message : "Could not complete the request. Try again.";
 }
 
-export function useResource<T>(path: string) {
+export function useResource<T>(path: string, revision = 0) {
   const [result, setResult] = useState<{ data: T } | { error: unknown } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -39,6 +39,6 @@ export function useResource<T>(path: string) {
       (error: unknown) => { if (!controller.signal.aborted) setResult({ error }); },
     );
     return () => controller.abort();
-  }, [path]);
+  }, [path, revision]);
   return result;
 }

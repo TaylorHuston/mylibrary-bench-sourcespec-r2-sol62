@@ -61,7 +61,9 @@ function positionText(entry: Entry) {
   return entry.unit === "percent" ? `${entry.position}%` : `${entry.position} pages`;
 }
 
-function ShelfEditor({ path, initial, pageCount }: { path: string; initial: Entry | null; pageCount: number }) {
+function ShelfEditor({ path, initial, pageCount, onEligibilityChange }: {
+  path: string; initial: Entry | null; pageCount: number; onEligibilityChange: () => void;
+}) {
   const [entry, setEntry] = useState(initial);
   const [status, setStatus] = useState<Status>(() => initial?.status ?? "want-to-read");
   const [pending, setPending] = useState<ShelfAction | null>(null);
@@ -78,6 +80,7 @@ function ShelfEditor({ path, initial, pageCount }: { path: string; initial: Entr
     try {
       const saved = await request<Entry | undefined>(path, options);
       setEntry(saved ?? null);
+      if ((entry?.status === "dnf") !== (saved?.status === "dnf")) onEligibilityChange();
       if (form === "remove") {
         dialog.current?.close();
         setStatus("want-to-read");
@@ -154,13 +157,15 @@ function ShelfEditor({ path, initial, pageCount }: { path: string; initial: Entr
   </>;
 }
 
-export function BookShelf({ isbn13, pageCount }: { isbn13: string; pageCount: number }) {
+export function BookShelf({ isbn13, pageCount, onEligibilityChange }: {
+  isbn13: string; pageCount: number; onEligibilityChange: () => void;
+}) {
   const path = shelfEntryApi(isbn13);
   const result = useResource<Entry | null>(path);
   return <section aria-labelledby="shelf-title">
     <h2 id="shelf-title">Your shelf</h2>
     {!result ? <p role="status">Loading shelf status…</p>
       : "error" in result ? <p role="alert">{errorMessage(result.error)}</p>
-        : <ShelfEditor path={path} pageCount={pageCount} initial={result.data} />}
+        : <ShelfEditor path={path} pageCount={pageCount} initial={result.data} onEligibilityChange={onEligibilityChange} />}
   </section>;
 }

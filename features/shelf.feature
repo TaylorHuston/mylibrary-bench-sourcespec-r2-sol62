@@ -83,6 +83,8 @@ Feature: Personal reading shelf and progress
     An omitted completion date defaults to today. Leaving Finished clears it.
     Did Not Finish accepts zero as a stopping point and requires a non-empty
     reason. Failed validation retains entered values and does not change status.
+    Only a current Did Not Finish entry excludes its owner's rating for that book.
+    Changing or removing a shelf entry does not change the rating or review itself.
 
     Scenario: Using an explicit completion date, reopening, and finishing today
       Given I am signed in as "reader2@mylibrary.local"

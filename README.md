@@ -46,6 +46,16 @@ percentage. Finished entries store a calendar date (the server's local date by
 default), and Did Not Finish requires a stopping point and reason. Removing a
 shelf entry leaves the shared catalog and other accounts' shelves unchanged.
 
-For an existing SQLite database, apply the additive shelf schema with
+## Community ratings and reviews
+
+Either signed-in role can rate a book from 0.25 to 5.00 in quarter-star steps,
+write a review without a rating, or do both on its detail page. Each account can
+edit or delete only its own contribution. Book details show full written reviews
+with the reviewers’ sign-in emails; catalog results show only the average and
+count. Text-only reviews and ratings from users who currently marked the book
+Did Not Finish do not affect either number, but their reviews remain visible. Librarian deletion of an unshelved book removes its
+ratings and reviews as well.
+
+For an existing SQLite database, apply the additive schema updates with
 `npm run db:push` against the intended database. Do not use `npm run db:reset`
 to upgrade a database you want to keep.

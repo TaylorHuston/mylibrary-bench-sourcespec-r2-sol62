@@ -120,6 +120,10 @@ select {
   overflow-wrap: anywhere;
 }
 
+.review-text {
+  white-space: pre-wrap;
+}
+
 dialog {
   max-width: min(28rem, calc(100% - 2rem));
   border: 1px solid #a1a1aa;

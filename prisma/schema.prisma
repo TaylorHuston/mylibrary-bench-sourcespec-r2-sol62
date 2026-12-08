@@ -13,6 +13,7 @@ model Account {
   passwordHash String
   role         String
   shelf        ShelfEntry[]
+  contributions Contribution[]
 }
 
 model Book {
@@ -24,6 +25,7 @@ model Book {
   description String?
   coverUrl    String?
   shelf       ShelfEntry[]
+  contributions Contribution[]
 }
 
 model ShelfEntry {
@@ -36,6 +38,18 @@ model ShelfEntry {
   dnfReason      String?
   account        Account @relation(fields: [accountId], references: [id])
   book           Book    @relation(fields: [isbn13], references: [isbn13], onDelete: Restrict)
+
+  @@id([accountId, isbn13])
+  @@index([isbn13])
+}
+
+model Contribution {
+  accountId    Int
+  isbn13       String
+  quarterStars Int?
+  reviewText   String?
+  account      Account @relation(fields: [accountId], references: [id])
+  book         Book    @relation(fields: [isbn13], references: [isbn13], onDelete: Cascade)
 
   @@id([accountId, isbn13])
   @@index([isbn13])

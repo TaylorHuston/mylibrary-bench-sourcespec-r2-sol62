@@ -1,0 +1,43 @@
+# Implementation Brief: Story 04 — Quarter-Star Ratings & Community Reviews
+
+> Technical goal and starting assessment, not a prescribed execution plan or authorization to implement.
+
+## Behavioral objective
+
+- **Approved Change:** [change.md](change.md), in this standalone MyLibrary repository. Application and current-state behaviors reviewed at `3487cdd`; only Story 04 planning artifacts are in progress.
+- Enable signed-in readers and librarians to manage one contribution per canonical book: a quarter-star rating, non-blank review text, or both. Show the same eligible average/count on both surfaces, with full email-attributed written reviews on details only. Eligibility changes with the author’s current DNF status, not the lifetime of the contribution. Preserve private shelves, catalog identity, search/sort/pagination, and the shelf-based deletion guard. Confirmed deletion of an unshelved book removes its contributions.
+
+## Likely implementation touchpoints
+
+| Touchpoint | Why it matters | Evidence |
+| --- | --- | --- |
+| [`prisma/schema.prisma`](../../../../prisma/schema.prisma): `Account`, `Book`, `ShelfEntry`; new contribution persistence | `Book.isbn13` is the primary key, `Account` owns the sign-in email, and shelf status is keyed by `(accountId, isbn13)`. Contributions must be independently durable and unique for that pair, including when neither a shelf entry nor written text exists. | Source-confirmed existing schema; no contribution model yet. |
+| [`server/catalog.ts`](../../../../server/catalog.ts): `createCatalogRouter`, `bookView`; [`src/catalog.tsx`](../../../../src/catalog.tsx): `Catalog`, `BookDetails` | `GET /api/books` feeds the catalog page after filtering, sorting and pagination; `GET /api/books/:isbn13` feeds details. Both need consistent summary data; only details need the review list and author controls. `bookView` also serves add/lookup, so adding data indiscriminately would widen unrelated responses. | Source-confirmed client calls and shared serializer; historical browser traces link both GETs to catalog and shelf scenarios. |
+| [`server/session.ts`](../../../../server/session.ts): `readIdentity`; [`server/app.ts`](../../../../server/app.ts): `createApp`; contribution write boundary (new) | The session resolves account ID, email, and role server-side. Bind writes to that identity, not a client-supplied author. Catalog middleware currently rejects all reader `PATCH`/`DELETE` requests on its router; avoid applying that curation rule to contribution writes or loosening the book curation guard. | Source-confirmed middleware; new route shape is open. |
+| [`server/shelf.ts`](../../../../server/shelf.ts): `createShelfRouter`; [`src/shelf.tsx`](../../../../src/shelf.tsx): `ShelfEditor`, `BookShelf`; [`src/api.ts`](../../../../src/api.ts): `useResource` | Shelf `PUT` upserts status and `DELETE` removes the owner’s row; progress `PATCH` writes position only. The detail-page shelf editor updates its own local state; `useResource` fetches on path change or remount, so a summary loaded separately will not automatically update. Ensure correct eligibility on next open or refresh, and avoid stale summaries if the view updates in place after a successful mutation. | Source-confirmed; the status column trace omits the indirect `PUT` write through `fields`, which was checked in source. |
+| [`server/catalog.ts`](../../../../server/catalog.ts): `DELETE /api/books/:isbn13`; [`src/catalog.tsx`](../../../../src/catalog.tsx): `BookDetails` delete dialog | `book.deleteMany` currently relies on the restrictive shelf foreign key and maps `P2003` to a generic shelf-blocked response. Preserve the guard and make contribution cleanup atomic with successful book deletion. The confirmation should make the consequence for ratings/reviews clear. | Source-confirmed; historical browser traces exercise cancel/confirm and shelf-blocked deletion. |
+
+## Potential blast radius
+
+- Only contributions with a numeric rating can enter the summary. For those ratings, a missing *same-book* shelf row or non-DNF status is eligible. Entering DNF, leaving it, and deleting the shelf row can change both surfaces without changing any contribution; progress updates and failed shelf saves cannot. No shelf fields or per-author exclusion markers should cross the review/summary boundary.
+- Catalog result order, count, and page boundaries must still derive from books, not review rows. Keep ISBN provider lookup and metadata validation independent of contributions. The catalog list needs only aggregate data, not reviewer email or review bodies; book details can show email for written reviews to active sessions only.
+- Deletion spans book, shelf, and contribution data. A shelf-blocked delete must preserve all three, even with competing writes. Successful deletion must leave no orphaned contributions or old reviews attached to a later re-add of the ISBN. Librarians have no override on individual contribution writes.
+
+## Technical constraints and decisions
+
+- Validate any supplied rating against the quarter-star grid at the write boundary, reject a contribution with neither rating nor text, and enforce uniqueness durably under repeated/concurrent submissions. Compute average and count from the same eligible set; do not round the mean to a quarter star. Use the same display precision and unrated semantics in both views.
+- Treat review text as untrusted display text. Keep reads and writes under active-session protection and preserve existing accounts, books, and shelves through a non-destructive schema update. Existing database reset is for disposable data only.
+- No relevant standalone ADR was found. Story 03 closeout documents the restrictive shelf reference and calls for revisiting retention when reviews arrive. The retention behavior is now approved; storage representation, read strategy, and atomic cleanup mechanism remain implementation choices. No ADR required just to start; revisit if the chosen persistence or retention design introduces a consequential trade-off.
+
+## Verification and reconciliation outcomes
+
+- **Behavior:** Show valid endpoint ratings (`0.25`, `5.00`) and a fractional value, rejection of out-of-range/off-grid input without losing the saved value, a rating without text, a text-only review that persists and changes neither summary, subsequent text/rating edits, canceled and confirmed deletion, and persistence across sessions. Show full reviews and author attribution on details only, not on cards. Cover keyboard and narrow-screen controls.
+- **Aggregate and DNF:** Use multiple accounts on one book. Prove the exact average and matching count on both surfaces, including zero eligible ratings. Show a DNF review still visible while its rating is excluded, then restored eligibility both after changing status and after removing the DNF entry, without changing the contribution or exposing private shelf fields.
+- **Permissions and deletion:** Verify direct HTTP enforcement for signed-out/revoked sessions and cross-account changes (including librarians), durable uniqueness, and a shelf-blocked deletion that preserves contributions versus a confirmed unshelved deletion that removes them. Preserve the existing add-vs-delete race invariant in [`server/shelf.test.ts`](../../../../server/shelf.test.ts) and check that competing contribution writes cannot leave orphaned data.
+- **Pillar 1:** Reconcile executable review scenarios and the affected catalog/shelf rules with approved behavior. Keep unaffected sign-in, catalog (including mocked ISBN lookup), and shelf scenarios passing on fresh verification.
+- **Pillar 2:** Use [`npm run bdd` and SourceSpec’s runtime bridge](../../../../.sourcespec/README.md) to inspect fresh browser-to-endpoint links, and focused HTTP tests for ownership, uniqueness, and atomic deletion. Inspect new paths and table relationships; do not infer correctness from a recorded HTTP edge.
+- **Evidence checked for this brief:** SourceSpec inspection of catalog list/detail reads, catalog deletion, and `ShelfEntry`/`ShelfEntry.status`, cross-checked in source. `observed-runtime-http` links are from existing cached traces, not a fresh run. No tests, build, service, or database operations were run for the brief.
+
+## Unknowns and handoff
+
+No product decision blocks implementation of the approved Change. The exact endpoint shape, storage representation, aggregation query, and client refresh strategy are left open. Return any material departure from the approved privacy, DNF, or deletion behavior for review. Implementation and executable behavior updates require separate authorization.

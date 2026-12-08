@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { errorMessage, json, request, RequestError, useResource } from "./api.js";
 import { BookShelf } from "./shelf.js";
+import { CommunityReviews, RatingSummary, type Contribution, type RatingSummaryData, type WrittenReview } from "./reviews.js";
 
 type Book = {
   isbn13: string;
@@ -11,7 +12,9 @@ type Book = {
   description: string | null;
   coverUrl: string | null;
 };
-type CatalogResult = { books: Book[]; page: number; pageCount: number };
+type RatedBook = Book & { ratingSummary: RatingSummaryData };
+type DetailedBook = RatedBook & { myContribution: Contribution | null; reviews: WrittenReview[] };
+type CatalogResult = { books: RatedBook[]; page: number; pageCount: number };
 type LookupResult =
   | { kind: "existing" | "found"; book: Book }
   | { kind: "manual"; isbn13: string; message: string };
@@ -61,6 +64,7 @@ export function Catalog() {
           <ul className="book-list" aria-label="Catalog books">{result.data.books.map((book) =>
             <li key={book.isbn13}>
               <a href={bookUrl(book.isbn13)}>{book.title}</a> — {book.authors.join(", ")} ({book.publishYear})
+              <RatingSummary summary={book.ratingSummary} />
             </li>)}</ul>
           {result.data.pageCount > 1 && <nav className="pagination" aria-label="Catalog pages">
             {result.data.page > 1 && <a href={pageLink(result.data.page - 1)}>Previous page</a>}
@@ -165,7 +169,9 @@ function BookForm({ isbn13, initial, editing, onCancel }: {
 }
 
 export function BookDetails({ isbn13, canCurate }: { isbn13: string; canCurate: boolean }) {
-  const result = useResource<Book>(bookApi(isbn13));
+  const [revision, setRevision] = useState(0);
+  const result = useResource<DetailedBook>(bookApi(isbn13), revision);
+  const refreshDetails = () => setRevision((value) => value + 1);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -203,7 +209,9 @@ export function BookDetails({ isbn13, canCurate }: { isbn13: string; canCurate: 
       <dt>Publication year</dt><dd>{book.publishYear}</dd>
       {book.description && <><dt>Description</dt><dd>{book.description}</dd></>}
     </dl>
-    <BookShelf isbn13={book.isbn13} pageCount={book.pageCount} />
+    <RatingSummary summary={book.ratingSummary} />
+    <BookShelf isbn13={book.isbn13} pageCount={book.pageCount} onEligibilityChange={refreshDetails} />
+    <CommunityReviews isbn13={book.isbn13} reviews={book.reviews} mine={book.myContribution} onChange={refreshDetails} />
     {canCurate && <>
       <div className="actions">
         {!editing && <button onClick={() => setEditing(true)}>Edit book</button>}
@@ -212,7 +220,7 @@ export function BookDetails({ isbn13, canCurate }: { isbn13: string; canCurate: 
       {editing && <BookForm isbn13={isbn13} initial={book} editing onCancel={() => setEditing(false)} />}
       <dialog ref={dialog} aria-labelledby="delete-title" onCancel={(event) => { if (deleting) event.preventDefault(); }}>
         <h2 id="delete-title">Delete book?</h2>
-        <p>Remove {book.title} from the shared catalog?</p>
+        <p>Remove {book.title} from the shared catalog? This also removes its ratings and reviews.</p>
         <div className="actions">
           <button disabled={deleting} onClick={() => dialog.current?.close()}>Cancel</button>
           <button disabled={deleting} onClick={() => void deleteBook()}>Confirm deletion</button>

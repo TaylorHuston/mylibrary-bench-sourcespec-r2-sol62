@@ -5,6 +5,7 @@ Feature: Shared book catalog
   Rule: Signed-in users can browse the whole catalog and reopen their view
     A fresh view sorts by title ascending. Search matches title, authors, or ISBN.
     Search and sort apply before pagination. Search, sort, and page can be bookmarked.
+    Each catalog result shows the community rating summary, not written reviews.
 
     Scenario: The seeded catalog spans multiple pages
       Given I am signed in as "reader1@mylibrary.local"
@@ -58,6 +59,7 @@ Feature: Shared book catalog
       And the catalog search and results fit the screen
 
   Rule: Details are private and use the canonical ISBN-13
+    The book's community reviews and rating summary are visible only after sign-in.
 
     Scenario: Opening a seeded book from catalog results
       Given I am signed in as "reader1@mylibrary.local"
@@ -146,6 +148,7 @@ Feature: Shared book catalog
     A deletion needs explicit confirmation and no shelf may contain the book.
     A blocked deletion leaves the catalog and shelves unchanged and does not
     reveal whose shelves contain the book. An edit preserves the canonical ISBN-13.
+    Ratings and reviews do not block deletion and are removed with a deleted book.
 
     Scenario: Readers cannot curate books
       Given I am signed in as "reader1@mylibrary.local"

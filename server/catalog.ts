@@ -2,6 +2,7 @@ import { Prisma, type Book } from "@prisma/client";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { prisma } from "./db.js";
 import { canonicalIsbn } from "./isbn.js";
+import { ratingInputs, ratingSummary } from "./reviews.js";
 import type { ReadIdentity } from "./session.js";
 
 const pageSize = 5;
@@ -78,6 +79,7 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
       res.status(403).json({ error: "Access denied." });
       return;
     }
+    res.locals.accountId = identity.id;
     next();
   });
 
@@ -96,8 +98,14 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
     const page = Number.isSafeInteger(requested) ? Math.max(1, Math.min(requested, pageCount)) : 1;
     const books = await prisma.book.findMany({
       where, orderBy: [order, { isbn13: "asc" }], skip: (page - 1) * pageSize, take: pageSize,
+      include: ratingInputs,
     });
-    res.json({ books: books.map(bookView), page, pageCount });
+    res.json({
+      books: books.map(({ contributions, shelf, ...book }) => ({
+        ...bookView(book), ratingSummary: ratingSummary(contributions, shelf),
+      })),
+      page, pageCount,
+    });
   });
 
   router.post("/lookup", async (req, res) => {
@@ -131,9 +139,30 @@ export function createCatalogRouter(readIdentity: ReadIdentity) {
   }
 
   router.get("/:isbn13", async (req, res) => {
-    const book = await prisma.book.findUnique({ where: { isbn13: recordKey(req) } });
-    if (!book) res.status(404).json({ error: "Book not found." });
-    else res.json(bookView(book));
+    const found = await prisma.book.findUnique({
+      where: { isbn13: recordKey(req) },
+      include: {
+        shelf: ratingInputs.shelf,
+        contributions: {
+          orderBy: { accountId: "asc" },
+          select: { ...ratingInputs.contributions.select, reviewText: true, account: { select: { email: true } } },
+        },
+      },
+    });
+    if (!found) {
+      res.status(404).json({ error: "Book not found." });
+      return;
+    }
+    const { contributions, shelf, ...book } = found;
+    const own = contributions.find(({ accountId }) => accountId === res.locals.accountId);
+    const stars = (quarterStars: number | null) => quarterStars === null ? null : quarterStars / 4;
+    res.json({
+      ...bookView(book),
+      ratingSummary: ratingSummary(contributions, shelf),
+      myContribution: own ? { rating: stars(own.quarterStars), reviewText: own.reviewText } : null,
+      reviews: contributions.flatMap(({ quarterStars, reviewText, account }) =>
+        reviewText ? [{ rating: stars(quarterStars), reviewText, reviewerEmail: account.email }] : []),
+    });
   });
 
   router.patch("/:isbn13", async (req, res) => {
